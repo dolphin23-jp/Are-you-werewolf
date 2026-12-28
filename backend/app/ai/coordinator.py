@@ -70,6 +70,7 @@ from app.ai.schemas import (
     VoteOutput,
 )
 from app.ai.schemas import PublicResultClaim as SchemaPublicResultClaim
+from app.ai.table_read import review
 from app.engine.game import GameError
 from app.engine.phases import Phase
 from app.engine.roles import ROLE_DEFINITIONS, RoleName
@@ -790,7 +791,16 @@ class AICoordinator:
         """The seat's board memo under v3; None for the engines that do not use one."""
         if not self.model_decides or self.reasoning is None:
             return None
-        return self.reasoning.board_memo(state, player_id)
+        memo = self.reasoning.board_memo(state, player_id)
+        if self._conversational and state.phase in (Phase.DISCUSSION, Phase.VOTING, Phase.RUNOFF):
+            memo += "\n" + review(
+                state,
+                player_id,
+                self._personalities[player_id].name,
+                self.reasoning.stated_target(player_id),
+                self.reasoning.seats[player_id].solver,
+            )
+        return memo
 
     def _required_lines(
         self, state: GameState, player_id: str, decision: DiscussionDecision
@@ -2365,7 +2375,7 @@ class AICoordinator:
                     state,
                     player_id,
                     stage,
-                    board_memo=self.reasoning.board_memo(state, player_id),
+                    board_memo=self._memo_for(state, player_id),
                     required_lines=self._required_lines(state, player_id, decision),
                 )
             else:
@@ -2412,8 +2422,8 @@ class AICoordinator:
                     if stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate"):
                         style = self._personalities[player_id]
                         system += (
-                            f"\n{style.thinking_style}。plan_noteに判断を残す。"
-                            "公開文は一論点、初日は12〜22字、以降は18〜30字。"
+                            f"\n{style.thinking_style}。plan_noteに自分が重く見た一件と考えを変える条件を残す。"
+                            "公開文は一論点。説明を催促し合わず、自分の読みや変化を12〜25字で。"
                             "必要な結果や回答は省かない。"
                         )
                 with calling_as(task=task):

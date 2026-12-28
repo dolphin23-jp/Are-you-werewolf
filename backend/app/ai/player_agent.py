@@ -122,7 +122,9 @@ class AIPlayerAgent:
             line = await self._generate_with_retry(
                 system, [Message(role="user", content=public)], ReactionLine, max_tokens=160
             )
-        return self._clean(line.public_message, 40) if line else ""
+        if not line or len(line.public_message.strip()) > 40:
+            return ""
+        return self._clean(line.public_message.strip(), 40)
 
     async def generate_discussion(
         self, system: str, messages: list[Message]
