@@ -20,15 +20,15 @@ _LOGGER = logging.getLogger(__name__)
 
 # Every provider whose calls bill an API key. `luna` is dormant, but a server
 # started with it bills its key exactly as `anthropic` does.
-BILLED_PROVIDERS = frozenset({"anthropic", "luna"})
+BILLED_PROVIDERS = frozenset({"openai", "anthropic", "luna"})
 
 OPEN_ACCESS_REFUSAL = (
-    "WEREWOLF_LLM_PROVIDER が課金されるプロバイダ(anthropic・luna)で "
+    "WEREWOLF_LLM_PROVIDER が課金されるプロバイダ(openai・anthropic・luna)で "
     "WEREWOLF_ACCESS_PASSWORD が空のため、起動を中止しました。"
     "このままでは、このサーバーにアクセスできる人なら誰でも、APIキーに課金されるゲームを作れます。"
     "WEREWOLF_ACCESS_PASSWORD を設定してください。自分だけが使うローカル環境に限り、"
     "WEREWOLF_ALLOW_OPEN_ACCESS=true で外せます。 / "
-    "Refusing to start: a billed WEREWOLF_LLM_PROVIDER (anthropic, luna) with an "
+    "Refusing to start: a billed WEREWOLF_LLM_PROVIDER (openai, anthropic, luna) with an "
     "empty WEREWOLF_ACCESS_PASSWORD would let anyone who can reach this server "
     "start games billed to the API key. Set WEREWOLF_ACCESS_PASSWORD, or, only on "
     "a local machine that nobody else can reach, set WEREWOLF_ALLOW_OPEN_ACCESS=true."
@@ -80,6 +80,8 @@ def _configure_logging(settings: Settings) -> None:
 
 def _llm_model(settings: Settings) -> str | None:
     """The model a real provider asks for; None for the offline doubles."""
+    if settings.werewolf_llm_provider == "openai":
+        return settings.werewolf_openai_model
     if settings.werewolf_llm_provider == "anthropic":
         return settings.werewolf_anthropic_model
     if settings.werewolf_llm_provider == "luna":

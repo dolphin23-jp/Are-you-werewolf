@@ -101,7 +101,7 @@ def build_session_provider(
     games in the process. A paid provider is also wrapped in a per-session
     `EvaluationBudget`: every game started on the server bills the owner's
     account, and without a cap a stuck or looping game would bill without
-    limit. The Anthropic provider reserves each request's worst case against
+    limit. Each priced provider reserves each request's worst case against
     the cap before sending it, so the cap holds even with sixteen votes in
     flight.
 
@@ -116,6 +116,17 @@ def build_session_provider(
         budget = EvaluationBudget(
             max_requests=SESSION_MAX_REQUESTS,
             max_estimated_cost=settings.werewolf_session_max_cost_usd,
+        )
+    elif settings.werewolf_llm_provider == "openai":
+        # Standard USD per million tokens, conservatively ignoring cache discounts.
+        # https://platform.openai.com/docs/pricing
+        prices = {"gpt-4.1-mini": (0.40, 1.60), "gpt-4.1": (2.00, 8.00)}
+        input_price, output_price = prices[settings.werewolf_openai_model]
+        budget = EvaluationBudget(
+            max_requests=SESSION_MAX_REQUESTS,
+            max_estimated_cost=settings.werewolf_session_max_cost_usd,
+            input_price_per_million=input_price,
+            output_price_per_million=output_price,
         )
     elif settings.werewolf_llm_provider == "luna":
         budget = EvaluationBudget(max_requests=SESSION_MAX_REQUESTS)

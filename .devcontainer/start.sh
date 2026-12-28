@@ -63,8 +63,13 @@ case "$PROVIDER" in
       echo "!!! WEREWOLF_ALLOW_OPEN_ACCESS=true で外せます。" >&2
     fi
     ;;
-  luna)
-    if [ -z "${LUNA_API_KEY:-}" ]; then
+  openai|luna)
+    if [ "$PROVIDER" = openai ]; then
+      echo "==> モデル: ${WEREWOLF_OPENAI_MODEL:-gpt-4.1-mini}"
+      if [ -z "${OPENAI_API_KEY:-}" ]; then
+        echo "!!! OPENAI_API_KEY が空です。" >&2
+      fi
+    elif [ -z "${LUNA_API_KEY:-}" ]; then
       echo "!!! WEREWOLF_LLM_PROVIDER=luna ですが LUNA_API_KEY が空です。" >&2
       echo "!!! GitHub の Settings → Codespaces → Secrets を確認してください。" >&2
     fi

@@ -1,6 +1,5 @@
 """Provider-agnostic LLM interface. Two real implementations exist --
-`anthropic_claude.py` (the Claude API, the one in use) and `luna_openai.py`
-(OpenAI-compatible, kept dormant but selectable) -- plus the offline `mock`
+`anthropic_claude.py` (Claude) and `luna_openai.py` (OpenAI and Luna), plus the offline `mock`
 and `scenario` doubles. Every AI-layer module talks to this interface, not to
 a concrete SDK, which is what let the Anthropic provider arrive without
 touching `coordinator.py` / `context.py` / `player_agent.py`.

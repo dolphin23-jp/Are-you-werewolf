@@ -1,6 +1,6 @@
 """Provider selection via an explicit env var (`WEREWOLF_LLM_PROVIDER`), not
 a heuristic sniff of the API key string like the prior implementation. If a
-real provider (`anthropic`, or the dormant `luna`) is selected without its API
+real provider (`openai`, `anthropic`, or `luna`) is selected without its API
 key configured, fail loud at startup rather than silently degrading to mock.
 
 The real SDKs are imported only inside their branch, so the offline providers
@@ -34,6 +34,18 @@ def build_llm_provider(
         # Also offline and free -- a richer double than `mock`, used to drive the
         # reply/quote, pending-question and pressured-candidate paths end to end.
         return ScenarioProvider(seed=seed, metrics=metrics)
+
+    if provider == "openai":
+        if not settings.openai_api_key:
+            raise LLMProviderConfigError("WEREWOLF_LLM_PROVIDER=openai requires OPENAI_API_KEY")
+        from app.ai.provider.luna_openai import LunaOpenAIProvider
+
+        return LunaOpenAIProvider(
+            api_key=settings.openai_api_key,
+            base_url="https://api.openai.com/v1",
+            model=settings.werewolf_openai_model,
+            metrics=metrics,
+        )
 
     if provider == "anthropic":
         if not settings.werewolf_anthropic_api_key:
