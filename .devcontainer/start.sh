@@ -65,7 +65,7 @@ case "$PROVIDER" in
     ;;
   openai|luna)
     if [ "$PROVIDER" = openai ]; then
-      echo "==> モデル: ${WEREWOLF_OPENAI_MODEL:-gpt-4.1-mini}"
+      echo "==> モデル: ${WEREWOLF_OPENAI_MODEL:-standard}"
       if [ -z "${OPENAI_API_KEY:-}" ]; then
         echo "!!! OPENAI_API_KEY が空です。" >&2
       fi

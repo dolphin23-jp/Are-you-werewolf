@@ -103,7 +103,7 @@ class Settings(BaseSettings):
 
     werewolf_llm_provider: str = "mock"
     openai_api_key: str = ""
-    werewolf_openai_model: Literal["gpt-4.1-mini", "gpt-4.1"] = "gpt-4.1-mini"
+    werewolf_openai_model: Literal["standard", "gpt-4.1-mini", "gpt-4.1"] = "standard"
     # legacy: every decision goes through the model, with no fact ledger.
     # v2: the reasoning layer decides votes, night actions and the speaking
     # order in code, and the model is left with wording. Kept for comparison

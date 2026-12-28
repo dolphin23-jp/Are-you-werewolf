@@ -25,6 +25,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
+from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
 from app.ai.deception import FakeClaimGuard, assign_madman_strategy, assign_wolf_deception
@@ -2278,7 +2279,24 @@ class AICoordinator:
             controller.set_typing(player_id, True)  # type: ignore[attr-defined]
             agent = self._agents[player_id]
             try:
-                output = await agent.generate_discussion(system, messages)
+                if len(state.alive_ids()) <= 4:
+                    task = "endgame"
+                elif shown_questions or stage in (_QUESTION_ANSWER_STAGE, _SUMMARY_ANSWER_STAGE):
+                    task = "answer"
+                elif (
+                    stage
+                    in (*_SUMMARY_STAGES, _GREY_VIEW_STAGE, _FINAL_DESIGNATION_STAGE, "immediate")
+                    or stage.startswith("rebuttal")
+                    or (
+                        self.reasoning is not None
+                        and self.reasoning.owes_morning_result(state, player_id)
+                    )
+                ):
+                    task = "analysis"
+                else:
+                    task = "speech"
+                with calling_as(task=task):
+                    output = await agent.generate_discussion(system, messages)
             finally:
                 controller.set_typing(player_id, False)  # type: ignore[attr-defined]
             # The brief fallback asks for the sentence alone, so like a turn written
@@ -3112,9 +3130,10 @@ class AICoordinator:
                     else None
                 ),
             )
-            output = await self._agents[player_id].generate_vote(
-                system, messages, candidates, preferred_targets=self._belief_targets(player_id)
-            )
+            with calling_as(task="endgame" if len(state.alive_ids()) <= 4 else "vote"):
+                output = await self._agents[player_id].generate_vote(
+                    system, messages, candidates, preferred_targets=self._belief_targets(player_id)
+                )
         self._record(
             state,
             player_id,

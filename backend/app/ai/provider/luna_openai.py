@@ -93,10 +93,13 @@ class LunaOpenAIProvider:
         max_retries: int = DEFAULT_MAX_HTTP_RETRIES,
         metrics: MetricsCollector | None = None,
         reasoning_effort: str = "",
+        client: AsyncOpenAI | None = None,
+        rates: tuple[float, float] | None = None,
     ) -> None:
         # SDK retries are disabled: doing them here makes every actual request
         # countable and prevents a hidden second retry layer.
-        self._client = AsyncOpenAI(
+        self._rates = rates
+        self._client = client or AsyncOpenAI(
             api_key=api_key, base_url=base_url, timeout=timeout_seconds, max_retries=0
         )
         self._model = model
@@ -108,7 +111,7 @@ class LunaOpenAIProvider:
         self._metrics = metrics
         # Learned from the endpoint's own rejections on the first call, then
         # reused for the rest of the process.
-        self._dialect = EndpointDialect()
+        self._dialect = EndpointDialect(send_temperature=rates is None)
         self._request_budget: EvaluationBudget | None = None
         # None until the endpoint has told us. False is sticky and only set on
         # an outright rejection of the json_schema contract, never on a call
@@ -263,6 +266,14 @@ class LunaOpenAIProvider:
         self._metrics.record(
             CallRecord(
                 schema=response_schema.__name__,
+                requested_model=self._model,
+                effort=self._reasoning_effort or None,
+                estimated_cost=(
+                    (prompt_tokens * self._rates[0] + completion_tokens * self._rates[1])
+                    / 1_000_000
+                    if self._rates and prompt_tokens
+                    else None
+                ),
                 path=path,
                 latency_seconds=elapsed,
                 attempt=attempt,
@@ -279,7 +290,11 @@ class LunaOpenAIProvider:
 
     async def _send(self, kwargs: dict[str, Any], max_tokens: int) -> Any:
         budget = self._request_budget
-        if budget is None or budget.max_estimated_cost is None or not budget.pricing_supplied:
+        if (
+            budget is None
+            or budget.max_estimated_cost is None
+            or (self._rates is None and not budget.pricing_supplied)
+        ):
             if budget is not None:
                 budget.claim_request()
             return await self._client.chat.completions.create(**kwargs)
@@ -288,8 +303,12 @@ class LunaOpenAIProvider:
         # text tokens, including the structured output schema and message framing.
         import json
 
-        input_rate = (budget.input_price_per_million or 0) / 1_000_000
-        output_rate = (budget.output_price_per_million or 0) / 1_000_000
+        input_price, output_price = self._rates or (
+            budget.input_price_per_million or 0,
+            budget.output_price_per_million or 0,
+        )
+        input_rate = input_price / 1_000_000
+        output_rate = output_price / 1_000_000
         reserved = (len(json.dumps(kwargs)) + 512) * input_rate + max_tokens * output_rate
         budget.reserve(reserved)
         cost = reserved

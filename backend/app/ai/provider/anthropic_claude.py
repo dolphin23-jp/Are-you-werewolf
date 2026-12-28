@@ -691,7 +691,7 @@ class AnthropicClaudeProvider:
             return None, ParsePath.FAILED
         if message.stop_reason == "refusal":
             details = message.stop_details
-            tally.refusal_category = details.category if details is not None else None
+            tally.refusal_category = getattr(details, "category", None)
             tally.fail("refusal", f"model refused (category={tally.refusal_category})")
             return None, ParsePath.FAILED
 

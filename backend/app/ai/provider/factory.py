@@ -38,6 +38,10 @@ def build_llm_provider(
     if provider == "openai":
         if not settings.openai_api_key:
             raise LLMProviderConfigError("WEREWOLF_LLM_PROVIDER=openai requires OPENAI_API_KEY")
+        if settings.werewolf_openai_model == "standard":
+            from app.ai.provider.standard import StandardProvider
+
+            return StandardProvider(settings.openai_api_key, metrics)
         from app.ai.provider.luna_openai import LunaOpenAIProvider
 
         return LunaOpenAIProvider(

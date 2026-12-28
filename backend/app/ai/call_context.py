@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 
 @dataclass(frozen=True)
 class CallContext:
+    task: str | None = None
     seat_id: str | None = None
     call_index: int | None = None
 
@@ -34,11 +35,15 @@ def current_call_context() -> CallContext:
 
 
 @contextmanager
-def calling_as(*, seat_id: str | None = None, call_index: int | None = None) -> Iterator[None]:
+def calling_as(
+    *, task: str | None = None, seat_id: str | None = None, call_index: int | None = None
+) -> Iterator[None]:
     """Label the calls made inside this block. A value left as None keeps the
     one already set by an outer block."""
     outer = current_call_context()
     changes: dict[str, object] = {}
+    if task is not None:
+        changes["task"] = task
     if seat_id is not None:
         changes["seat_id"] = seat_id
     if call_index is not None:

@@ -112,7 +112,9 @@ def build_session_provider(
     """
     metrics = MetricsCollector()
     provider = build_llm_provider(settings, seed=seed, metrics=metrics)
-    if settings.werewolf_llm_provider == "anthropic":
+    if settings.werewolf_llm_provider == "anthropic" or (
+        settings.werewolf_llm_provider == "openai" and settings.werewolf_openai_model == "standard"
+    ):
         budget = EvaluationBudget(
             max_requests=SESSION_MAX_REQUESTS,
             max_estimated_cost=settings.werewolf_session_max_cost_usd,

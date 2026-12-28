@@ -1,7 +1,7 @@
 # Are you werewolf?
 
 AI 16人と挑む、本格チャット人狼ゲーム。人間1人 + 生成AI16人の17人人狼を、
-OpenAI API 経由の **GPT-4.1 mini**で動かします。
+OpenAI API 経由の **標準モード（Luna・Terra・Sol）**で動かします。
 
 過去の実装(Claude Haiku ベース)の設計思想 —
 エンジン/AI分離、5層プロンプト構成、人格システム、人狼陣営の欺瞞パターン
@@ -63,7 +63,24 @@ Claude から移行する場合はプロバイダを変更し、OpenAI のキー
 Codespace を停止して再起動し、`/api/health` の `llm_provider` が `openai` になっていることを確認します。
 ログイン名は `werewolf` です。ローカルでは `backend/.env.example` を `backend/.env` にコピーして同じ値を設定できます。
 
-既定は `gpt-4.1-mini` です。`WEREWOLF_OPENAI_MODEL=gpt-4.1` も選べます。
+### OpenAI 標準モード
+
+`WEREWOLF_LLM_PROVIDER=openai` で、`WEREWOLF_OPENAI_MODEL` が未設定なら標準モードになります。
+以前の設定にモデル名が残っている場合は `WEREWOLF_OPENAI_MODEL=standard` に変更してください。
+再起動後、`/api/health` の `llm_model` が `standard` になります。3モデルを利用できるプロジェクトのキーが必要です。
+
+| 場面 | モデル | 推論量 |
+| --- | --- | --- |
+| 通常発言・短い反応 | GPT-6 Luna | none |
+| 指名質問への回答 | GPT-6 Luna | low |
+| グレー考察・結果報告・反論・議論の要約・投票・夜行動 | GPT-6.1 Terra | low |
+| 人狼・共有者の作戦会議 | GPT-6.1 Terra | medium |
+| 生存4人以下の議論・投票 | GPT-6.2 Sol | medium |
+
+終盤の判定を優先します。配役を漏らさないよう、生存者数だけを使います。
+考察と発言は同じリクエストで生成します。ゲーム全体で同時実行数は最大6件で、全モデルの費用を合算します。
+モデルごとの使用比率は展開によって変わります。
+
 API は従量課金です。`WEREWOLF_SESSION_MAX_COST_USD` は1ゲームの概算上限で、キャッシュ割引を含めず、通信失敗時も見積額を計上します。
 従来の Claude も `WEREWOLF_LLM_PROVIDER=anthropic` と `WEREWOLF_ANTHROPIC_API_KEY` で選択できます。
 
@@ -159,7 +176,7 @@ Codespaceを毎回起動せず、スマートフォンなどから同じURLで�
 ```text
 WEREWOLF_LLM_PROVIDER=openai
 OPENAI_API_KEY=<実際のキー>
-WEREWOLF_OPENAI_MODEL=gpt-4.1-mini
+WEREWOLF_OPENAI_MODEL=standard
 WEREWOLF_ACCESS_PASSWORD=<長いランダムなパスワード>
 WEREWOLF_SESSION_MAX_COST_USD=30
 ```

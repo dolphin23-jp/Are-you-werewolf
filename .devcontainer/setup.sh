@@ -40,7 +40,7 @@ cat <<'EOF'
       WEREWOLF_ACCESS_PASSWORD   = 長いランダムなパスワード
 
   パスワードが空だと openai ではサーバーが起動しません。
-  既定モデルは gpt-4.1-mini です。
+  既定モデルは standard です。
   luna (gpt-6-luna) を使う場合は README を参照してください。
 
   登録後は Codespace を作り直す(または再起動する)と反映されます。
