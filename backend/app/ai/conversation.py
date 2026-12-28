@@ -1,4 +1,4 @@
-"""Short public responses between strategic turns, calibrated on 30 completed 17A games."""
+"""Short public responses between strategic turns, calibrated on 130 completed 17A games."""
 
 from __future__ import annotations
 
@@ -16,6 +16,32 @@ from app.ai.personalities import Personality
 from app.ai.table_read import attention
 from app.engine.state import ChatChannel, ChatMessage, GameState
 from app.sessions.models import DiscussionRoundState
+
+
+@dataclass(frozen=True)
+class Rhythm:
+    pace: float
+    short: float
+    question: float
+    lengths: tuple[str, str, str]
+
+
+def rhythm(day: int, seats: int) -> Rhythm:
+    if day == 1:
+        return Rhythm(6.25, 5919 / 13005, 1775 / 13005, ("8〜15", "13〜22", "18〜28"))
+    if seats <= 6:
+        return Rhythm(5.5, 1894 / 5231, 884 / 5231, ("10〜17", "16〜26", "22〜34"))
+    return Rhythm(36 / 7, 11237 / 32291, 5579 / 32291, ("10〜18", "18〜28", "24〜36"))
+
+
+def ordinary_length(day: int, seats: int, persona: Personality) -> str:
+    return rhythm(day, seats).lengths[{"terse": 0, "wordy": 2}.get(persona.verbosity, 1)]
+
+
+def reply_rate(goal: float, observed: float, verbosity: str) -> float:
+    # Only free replies can compensate for longer mandatory reports.
+    bias = {"terse": 0.09, "wordy": -0.17}.get(verbosity, 0)
+    return max(0.1, min(0.95, goal + 0.20 + 1.4 * (goal - observed) + bias))
 
 
 class ReactionLine(BaseModel):
@@ -54,13 +80,16 @@ class Conversation:
             m for m in state.chat_log if m.day == state.day and m.channel == ChatChannel.PUBLIC
         ]
         seats = len(state.alive_ids())
-        pace = 6.1 if state.day == 1 else 4.85
+        profile = rhythm(state.day, seats)
+        pace = profile.pace
         capacity = round(seats * pace)
         slots = min(limit, capacity - len(lines), capacity - self.attempts)
         if not lines or slots <= 0:
             return []
         rng = random.Random(f"{self.seed}:{state.day}:{self.attempts}:{len(lines)}")
         names = {pid: p.name for pid, p in state.players.items()}
+        fraction = sum(len("".join(m.content.split())) <= 15 for m in lines) / len(lines)
+        questions = sum("?" in m.content or "？" in m.content for m in lines) / len(lines)
         ranked = []
         for pid in eligible:
             if pid == lines[-1].author_id:
@@ -136,9 +165,14 @@ class Conversation:
                     - min(age, 8) * 0.28
                     + rng.uniform(0, 1.8)
                 )
-                short = not persuade and rng.random() < (
-                    (0.84 if state.day == 1 else 0.88)
-                    + {"terse": 0.09, "wordy": -0.17}.get(persona.verbosity, 0)
+                if (
+                    challenge
+                    and not (addressed or proposal or _demand(m.content))
+                    and questions < profile.question
+                ):
+                    angle = "相手の推理で気になる一点だけ、短く問い返す"
+                short = not persuade and rng.random() < reply_rate(
+                    profile.short, fraction, persona.verbosity
                 )
                 ranked.append(
                     (score, Cue(pid, m, angle, short, names.get(subject, "") if subject else ""))

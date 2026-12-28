@@ -13,15 +13,19 @@ from app.engine.phases import Phase
 from app.engine.roles import RoleName, Team
 from app.engine.state import ChatChannel, GameState
 
-# 30 archived 17A villages, vanilla villagers only. These are priors for
+# 130 archived 17A villages, vanilla villagers only. These are priors for
 # attention, not quotas for the ballot or estimates of misclassification.
-OVERNIGHT = 62 / 160
-REVOTE = 65 / 83
+OVERNIGHT = 256 / 742
+ENDGAME = 38 / 67
+# Only previous targets tied for first remain eligible in this engine.
+REVOTE = 265 / 307
 PROPOSAL = re.compile("吊ろう|吊ってほしい|吊りませんか|吊りましょう|吊ってくれ|吊りたい")
 
 
-def retention(traits: CognitiveTraits, runoff: bool, repeats: int) -> float:
-    base = REVOTE if runoff else OVERNIGHT
+def retention(
+    traits: CognitiveTraits, runoff: bool, repeats: int, *, endgame: bool = False
+) -> float:
+    base = REVOTE if runoff else ENDGAME if endgame else OVERNIGHT
     return min(0.95, max(0.05, base + 0.18 * (traits.stubbornness - 1) + 0.06 * min(2, repeats)))
 
 
@@ -92,7 +96,9 @@ class Conviction:
         if solver.is_forced(has_role(target, RoleName.WEREWOLF)):
             return ""
         rng = random.Random(f"{self.seed}:{pid}:{state.day}:{state.vote_round}:{target}")
-        keep = rng.random() < retention(traits, runoff, repeats if target == own else 0)
+        keep = rng.random() < retention(
+            traits, runoff, repeats if target == own else 0, endgame=len(state.alive_ids()) <= 6
+        )
         replies = {m.message_id for m in public if m.author_id == pid}
         objection = next(
             (
@@ -109,6 +115,10 @@ class Conviction:
             note.append("同程度なら元の読みを支持。反証が出たらどこを読み違えたか認める。")
         else:
             note.append("その人が村でも同じ行動をする理由を考え、別候補と比較。")
+        if runoff:
+            note.append("決選の票替えは、同票候補のどちらを救うかと引き分けの損得で判断。")
+        elif len(state.alive_ids()) <= 6:
+            note.append("前票を変えるなら、昨夜の死者や残狼の見積もりが元の説と両立するか確認。")
         if traits.emotional_susceptibility > 1.3:
             note.append("言い方の強さに引っかかりやすい。印象と事実を分ける。")
         elif traits.contrarianism > 0:

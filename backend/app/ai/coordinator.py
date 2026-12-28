@@ -29,7 +29,7 @@ from app.ai import pack
 from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
-from app.ai.conversation import Conversation, Cue, acceptable, prompt
+from app.ai.conversation import Conversation, Cue, acceptable, ordinary_length, prompt
 from app.ai.conviction import Conviction
 from app.ai.deception import FakeClaimGuard, assign_madman_strategy, assign_wolf_deception
 from app.ai.personalities import (
@@ -2453,9 +2453,10 @@ class AICoordinator:
                         task = "analysis"
                     if stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate"):
                         style = self._personalities[player_id]
+                        length = ordinary_length(state.day, len(state.alive_ids()), style)
                         system += (
                             f"\n{style.thinking_style}。plan_noteに自分が重く見た一件と考えを変える条件を残す。"
-                            "公開文は一論点。説明を催促し合わず、自分の読みや変化を12〜25字で。"
+                            f"公開文は一論点。説明を催促し合わず、自分の読みや変化を{length}字で。"
                             "必要な結果や回答は省かない。"
                         )
                 with calling_as(task=task):

@@ -2,10 +2,56 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from app.ai.reasoning.solver.backend import Hypothesis, RoleCountAmong, RoleIs
 from app.ai.reasoning.solver.queries import RoleSolver
 from app.engine.roles import RoleName, Team
 from app.engine.state import ChatChannel, GameState
+
+# Interpretive lenses, not player identities inferred from archive text.
+LENSES = {
+    "冷静な論客": "投票と前日の主張の矛盾を一件検証。",
+    "元気なムードメーカー": "同調から急に反対へ変わったきっかけを追う。",
+    "慎重な観察者": "同じ行動を村でもする状況を先に考える。",
+    "自信家のリーダー": "指定に従う場合と外す場合の次の吊りを比較。",
+    "疑り深い探偵": "誘導した人が実際に投じた票を追う。",
+    "優しい世話役": "疑われた人の返答で誤解が解けたか見る。",
+    "皮肉屋の理系": "多数派の内訳で説明しにくい判定を探す。",
+    "熱血な正義漢": "票の集中した人を庇った発言を再検討。",
+    "のんびり屋": "前日から気になり続けた一人を読み直す。",
+    "策略家": "票替えで助かった相手と投票者の関係を考える。",
+    "新人風の初々しさ": "一番納得した説明を投票記録で確かめる。",
+    "ベテランの古参": "指定に従った票より自由投票の違いを見る。",
+    "陽気なお調子者": "場の流れが変わった一言とその後の追随を見る。",
+    "無口な実務家": "票か判定から検証できる一点を選ぶ。",
+    "情熱的な扇動家": "反対票を投じた人の説を崩せるか試す。",
+    "素朴な聞き手": "質問に答えた人の理由を前の発言と比べる。",
+    "長考する参謀": "今日の処刑後に残る陣営を二通り比べる。",
+}
+
+
+def ballot_read(state: GameState, pid: str) -> str:
+    # The previous day's first ballot is comparable even after a runoff.
+    first = {}
+    for v in state.vote_records:
+        if v.day == state.day - 1 and v.round == 1:
+            first[v.voter_id] = v.target_id
+    if not first:
+        return ""
+    top = max(Counter(first.values()).values())
+    text = f"前日初回の最多票は{top}/{len(first)}。"
+    if top / len(first) >= 0.75:
+        return text + "集中票だけで仲間関係を決めず、指定より前の意見を優先。"
+    if pid in first:
+        others = [
+            state.players[p].name
+            for p, t in first.items()
+            if t == first[pid] and p != pid and state.players[p].alive
+        ]
+        if others:
+            return text + "自分と同じ投票先の" + "、".join(others[:3]) + "と動機まで同じか比較。"
+    return text + "投票先が分かれた理由を比較。"
 
 
 def attention(state: GameState, pid: str, persona: str, lean: str | None) -> list[tuple[str, str]]:
@@ -85,6 +131,10 @@ def review(
 ) -> str:
     focus = attention(state, pid, persona, lean)
     lines = ["【自分用・公開しない】寡黙や多数票だけで決めず、自説が外れる材料と比べる。"]
+    if persona in LENSES:
+        lines.append(LENSES[persona])
+    if ballot := ballot_read(state, pid):
+        lines.append(ballot)
     alive = tuple(state.alive_ids())
     if lean and lean in alive and lean != pid and all(p != lean for p, _ in focus):
         focus = [(lean, "自分の注目先"), focus[0]]

@@ -14,7 +14,7 @@ from app.engine.state import ChatChannel, GameState
 
 def cover(seed: int | None, role: RoleName) -> RoleName | None:
     # Separate draws: neither independent actor can coordinate with the pack.
-    counts = {RoleName.MADMAN: (22, 2, 6), RoleName.FOX: (4, 1, 25)}
+    counts = {RoleName.MADMAN: (71, 14, 32), RoleName.FOX: (11, 7, 103)}
     return random.Random(None if seed is None else f"{seed}:cover:{role}").choices(
         [RoleName.SEER, RoleName.MEDIUM, None], weights=counts[role], k=1
     )[0]
@@ -24,17 +24,21 @@ def deal(ids: list[str], seed: int | None) -> WolfDeceptionAssignment:
     rng = random.Random(None if seed is None else f"{seed}:pack")
     order = ids.copy()
     rng.shuffle(order)
-    n = rng.randrange(30)
+    # Joint counts, including seven medium-only tables missed by the old deal.
+    n = rng.randrange(130)
     roles = {}
-    if n < 25 and order:
+    if n < 97 and order:
         roles[order[0]] = RoleName.SEER
-    if n < 2 and len(order) > 1:
+    if n < 8 and len(order) > 1:
         roles[order[1]] = RoleName.MEDIUM
-    pattern, label = [
-        ("gamma", "全潜伏"),
-        ("alpha", "偽占い1+潜伏2"),
-        ("delta", "偽占い1+偽霊媒1+潜伏1"),
-    ][len(roles)]
+    elif 97 <= n < 104 and order:
+        roles[order[0]] = RoleName.MEDIUM
+    pattern, label = {
+        (): ("gamma", "全潜伏"),
+        (RoleName.SEER,): ("alpha", "偽占い1+潜伏2"),
+        (RoleName.MEDIUM,): ("beta", "偽霊媒1+潜伏2"),
+        (RoleName.SEER, RoleName.MEDIUM): ("delta", "偽占い1+偽霊媒1+潜伏1"),
+    }[tuple(roles.values())]
     return WolfDeceptionAssignment(pattern, label, roles, [p for p in order if p not in roles])
 
 
@@ -83,7 +87,13 @@ def consent(state: GameState, faker: str, night: int) -> str | None:
 def night_job(state: GameState, pid: str, team: WolfDeceptionAssignment) -> str:
     faker = next((p for p, r in team.fake_role_by_player.items() if r == RoleName.SEER), None)
     if state.day == 0:
-        return "襲撃先は固定。騙り役は初手囲い、潜伏役は被黒時の対応を相談。"
+        duty = team.fake_role_by_player.get(pid)
+        plan = {
+            RoleName.SEER: "初手の色と囲いの要否を相談。",
+            RoleName.MEDIUM: "霊媒COの時機と対抗が出た場合を相談。",
+            None: "潜伏中に黒を受けた時の対応を相談。",
+        }
+        return "襲撃先は固定。" + plan[duty]
     if faker:
         partner = pressure(state, faker, state.day)
         if partner and pid in (partner, faker):
@@ -135,6 +145,10 @@ def tactics(state: GameState, pid: str, fake: RoleName | None) -> str:
         if state.phase == Phase.NIGHT:
             notes.append("仲間の今夜の噛み案と護衛・狐の危険を照合。平和だけでは狐と断定しない。")
         else:
+            if state.day == 1:
+                notes.append("初日は仲間との距離作りよりグレラン生存を優先。")
+            elif len(state.alive_ids()) <= 6:
+                notes.append("終盤は仲間を失う票と狐勝ちの危険を比較し、組織票が必要か検討。")
             notes.append(
                 "身内票と仲間への黒判定は別。指定・仲間との合意なく安全な仲間を吊りに行かない。"
             )
@@ -153,7 +167,7 @@ def tactics(state: GameState, pid: str, fake: RoleName | None) -> str:
                 "狐生存と狼数を確認し、票を合わせて勝てる見込みがなければ狂人COを急がない。"
             )
         elif not current:
-            notes.append("潜伏し、狼候補を庇いすぎず村の吊り先をずらす。")
+            notes.append("潜伏中は灰の推理で村に混ざり、狼候補への誘導に別の解釈を返す。")
     else:
         notes.append("占われず吊られない位置を探す。残狼次第で最後の狼吊りと狼半数の両筋を比較。")
         if not current:
@@ -165,6 +179,8 @@ def tactics(state: GameState, pid: str, fake: RoleName | None) -> str:
                 f"自分を占ったと主張する{names}は生存中の自分視点で偽。この理由は公開しない。"
             )
         seers = [p for p in seers if p not in false_seers]
+        if not seers and not current:
+            notes.append("真候補が見えなくても潜伏占いに注意。露骨な狼吊り誘導を避ける。")
         if seers:
             notes.append(
                 "まだ真を切れない占い候補："
