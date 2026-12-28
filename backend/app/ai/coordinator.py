@@ -29,6 +29,7 @@ from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
 from app.ai.conversation import Conversation, Cue, acceptable, prompt
+from app.ai.conviction import Conviction
 from app.ai.deception import FakeClaimGuard, assign_madman_strategy, assign_wolf_deception
 from app.ai.personalities import (
     assign_personalities,
@@ -636,6 +637,7 @@ class AICoordinator:
         self._segment_size = max(1, discussion_segment_size)
         self._pacing_scale = max(0.0, pacing_scale)
         self._seed = seed
+        self._conviction = Conviction(seed)
         self._rng = random.Random(seed)
         self._round_book: _RoundBook | None = None
         self._pending_questions = state.pending_questions
@@ -800,6 +802,10 @@ class AICoordinator:
                 self.reasoning.stated_target(player_id),
                 self.reasoning.seats[player_id].solver,
             )
+            seat = self.reasoning.seats[player_id]
+            note = self._conviction.note(state, player_id, seat.traits, seat.solver)
+            if note:
+                memo += "\n" + note
         return memo
 
     def _required_lines(
@@ -2718,6 +2724,11 @@ class AICoordinator:
                 # because the seat dropped its earlier one; recording None would
                 # erase what it did say today.
                 self.reasoning.record_stated_target(player_id, displayed_target, state.day)
+                if (
+                    self._conversational and not notes_missing and not posted_by_code
+                    and stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate")
+                ):
+                    self._conviction.remember(player_id, state.day, displayed_target)
         required_ids: tuple[str, ...] = ()
         if self._recorder is not None and decision is not None and self.reasoning is not None:
             belief = self.reasoning.seats[player_id].belief
@@ -3268,18 +3279,6 @@ class AICoordinator:
                     "発言の少なさだけで狼と決めず、誰の問いに何を答えたかを確認。"
                     "自分の見立てと指定を区別し、変えた時は根拠を一つ示す。"
                 )
-                last = next(
-                    (
-                        v.target_id
-                        for v in reversed(state.vote_records)
-                        if v.day == state.day and v.voter_id == player_id
-                    ),
-                    None,
-                )
-                if last in candidates and last is not None:
-                    system += (
-                        f"再投票。前票は{state.players[last].name}。動かす材料がなければ維持。"
-                    )
             with calling_as(task="endgame" if len(state.alive_ids()) <= 4 else "vote"):
                 output = await self._agents[player_id].generate_vote(
                     system, messages, candidates, preferred_targets=self._belief_targets(player_id)

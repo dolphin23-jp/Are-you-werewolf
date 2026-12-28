@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pydantic import BaseModel
 
 from app.ai.co_detection import detect_claimed_role
+from app.ai.conviction import PROPOSAL
 from app.ai.personalities import Personality
 from app.ai.table_read import attention
 from app.engine.state import ChatChannel, ChatMessage, GameState
@@ -72,6 +73,11 @@ class Conversation:
             # An address, a contested candidate and returning after silence compete.
             focus = attention(state, pid, persona.name, targets.get(pid))
             target = focus[0][0] if focus else None
+            stance = targets.get(pid)
+            if stance not in state.alive_ids() or stance == pid:
+                stance = None
+            own_lines = {m.message_id for m in lines if m.author_id == pid}
+            advocated = any(m.author_id == pid and PROPOSAL.search(m.content) for m in lines)
             for age, m in enumerate(reversed(lines[-24:])):
                 if m.author_id == pid or (pid, m.message_id) in self.answered:
                     continue
@@ -80,9 +86,25 @@ class Conversation:
                     target and (m.author_id == target or names.get(target, "?") in m.content)
                 )
                 challenge = any(word in m.content for word in ("怪し", "吊", "疑", "黒", "違う"))
-                if age >= 8 and not (mentioned or relevant):
+                addressed = mentioned or m.reply_to in own_lines
+                persuade = bool(
+                    stance
+                    and stance != m.author_id
+                    and not advocated
+                    and addressed
+                    and re.search("違|なぜ|ない|なんで|反対|むしろ", m.content)
+                )
+                subject = stance if persuade else target
+                proposal = bool(PROPOSAL.search(m.content))
+                if age >= 8 and not (addressed or relevant):
                     continue
-                if mentioned:
+                if persuade:
+                    angle = (
+                        "相手の疑問に答えてから、注目先について公開発言の一点で説得。無理なら譲る"
+                    )
+                elif proposal:
+                    angle = "その提案で考えが変わった点か、まだ乗れない理由を相手に返す"
+                elif addressed:
                     angle = "自分への言及に答える。誤解ならそこだけ訂正"
                 elif relevant:
                     angle = "気にしていた相手の印象が変わったか一言"
@@ -94,11 +116,17 @@ class Conversation:
                     angle = rng.choice(
                         ("引っかかった単語にだけ反応", "相槌か素直な驚き", "自分ならどうするか一言")
                     )
-                urgency = 2.4 * mentioned + 1.4 * relevant + 0.6 * challenge
-                if _demand(m.content) and not mentioned:
+                urgency = (
+                    2.4 * addressed
+                    + 1.2 * persuade
+                    + 0.6 * proposal
+                    + 1.4 * relevant
+                    + 0.6 * challenge
+                )
+                if _demand(m.content) and not addressed:
                     urgency -= 2
                 weight = persona.talkativeness
-                if count >= round(pace * weight + 1) and not mentioned:
+                if count >= round(pace * weight + 1) and not addressed:
                     continue
                 score = (
                     urgency
@@ -108,12 +136,12 @@ class Conversation:
                     - min(age, 8) * 0.28
                     + rng.uniform(0, 1.8)
                 )
-                short = rng.random() < (
+                short = not persuade and rng.random() < (
                     (0.84 if state.day == 1 else 0.88)
                     + {"terse": 0.09, "wordy": -0.17}.get(persona.verbosity, 0)
                 )
                 ranked.append(
-                    (score, Cue(pid, m, angle, short, names.get(target, "") if target else ""))
+                    (score, Cue(pid, m, angle, short, names.get(subject, "") if subject else ""))
                 )
         chosen: list[Cue] = []
         for _, cue in sorted(ranked, key=lambda pair: -pair[0]):
