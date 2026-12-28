@@ -578,6 +578,16 @@ async def main(argv: Sequence[str] | None = None) -> int:
             seed, settings, MetricsCollector(), emit=_print_line, out_dir=args.out, budget=budget
         )
         runs.append(run)
+        if provider_name == "openai":
+            for model in sorted({r.requested_model or "unknown" for r in run.metrics.records}):
+                records = [
+                    r for r in run.metrics.records if (r.requested_model or "unknown") == model
+                ]
+                print(
+                    f"REQUESTED {model} n={len(records)} "
+                    f"seconds={sum(r.latency_seconds for r in records):.3f} "
+                    f"usd={sum(r.estimated_cost or 0 for r in records):.6f}"
+                )
         write_transcript_files(run.transcript, args.out, seed, partial=not run.finished)
         write_call_log(
             run.call_log, list(run.metrics.records), run.transcript.names, args.out, seed

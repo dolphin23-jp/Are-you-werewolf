@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
+from app.ai.conversation import Conversation, Cue, acceptable, prompt
 from app.ai.deception import FakeClaimGuard, assign_madman_strategy, assign_wolf_deception
 from app.ai.personalities import (
     assign_personalities,
@@ -555,6 +556,7 @@ class _RoundBook:
     """
 
     round_state: DiscussionRoundState
+    conversation: Conversation | None = None
     # Blacks and standing COs when the pressured candidates were last ranked.
     # A new one changes who the table is about to hang, so the ranking is redone.
     accusation_signature: tuple[tuple[str, ...], tuple[str, ...]] | None = None
@@ -672,9 +674,10 @@ class AICoordinator:
         # night are the model's call, made from a board memo instead of a
         # brief. `model_decides` without a runtime is just legacy.
         self.model_decides = bool(model_decides and reasoning is not None)
-        self._engine = (
-            "v3" if self.model_decides else ("v2" if reasoning is not None else "legacy")
+        self._conversational = (
+            self.model_decides and getattr(_unwrap_provider(provider), "model", None) == "standard"
         )
+        self._engine = "v3" if self.model_decides else ("v2" if reasoning is not None else "legacy")
         # Every state-consistency repair and every say-one-thing-vote-another
         # discrepancy lands here, so a game can be audited after the fact
         # without the AI layer having to be re-run.
@@ -998,7 +1001,34 @@ class AICoordinator:
                     # settles from spinning on one that can no longer move.
                     round_state.complete = True
                     return
-                pid, stage = self._next_discussion_speaker(state, round_state)
+                book = self._book_for(round_state)
+                response = None
+                if book.conversation and not (
+                    round_state.summary_done
+                    or book.closed
+                    or book.grey_view_plan
+                    or round_state.stage == "immediate"
+                    or self._forced_partner_confirmations
+                ):
+                    response = await self._response(state, round_state, book.conversation)
+                if state.phase != Phase.DISCUSSION or state.day != round_state.day:
+                    return
+                if response is None:
+                    pid, stage = self._next_discussion_speaker(state, round_state)
+                    if stage == "free_exchange" and book.conversation:
+                        response = await self._response(
+                            state, round_state, book.conversation, fill=True
+                        )
+                        if state.phase != Phase.DISCUSSION or state.day != round_state.day:
+                            return
+                        if response is None:
+                            pid, stage = self._next_discussion_speaker(
+                                state, round_state, closing=True
+                            )
+                if response is not None:
+                    cue, line = response
+                    pid, stage = cue.seat, "free_exchange"
+                    self._grant_extra_turn(round_state)
                 if pid is None:
                     round_state.complete = True
                     break
@@ -1006,7 +1036,24 @@ class AICoordinator:
                     # Day 1's grey views are written together, from the table
                     # as the round began, before the first is posted.
                     await self._draft_grey_view_round(controller, state, round_state, pid)
-                output = await self._speak(controller, state, pid, stage)
+                if response is not None:
+                    turn = _ComposedTurn(
+                        output=DiscussionOutput(
+                            public_message=line, reply_to=cue.source.message_id
+                        ),
+                        decision=None,
+                        shown_questions=[],
+                        freemason_opening=None,
+                        freemason_must_hide=False,
+                        pending_relation=None,
+                        code_writes_line=False,
+                        brief_turn=True,
+                        owes_coded_line=False,
+                        epoch=(Phase.DISCUSSION, round_state.day),
+                    )
+                    output = await self._post_turn(controller, state, pid, stage, turn)
+                else:
+                    output = await self._speak(controller, state, pid, stage)
                 if output is None:
                     consecutive_failures += 1
                     # A failed turn still used its slot: the last morning duty
@@ -1224,8 +1271,68 @@ class AICoordinator:
             max_total=max(len(alive) + self._max_discussion_followups, len(order) * 3),
         )
 
+    async def _response(
+        self, state: GameState, r: DiscussionRoundState, flow: Conversation, *, fill: bool = False
+    ) -> tuple[Cue, str] | None:
+        if self.reasoning is None:
+            return None
+        human = sum(
+            m.day == state.day
+            and m.channel.value == "public"
+            and state.players[m.author_id].is_human
+            for m in state.chat_log
+        )
+        if human != flow.human_version:
+            flow.ready.clear()
+            flow.human_version = human
+        # Handle directed questions through the full contract first.
+        if not fill and any(self._open_questions(p) for p in r.reply_queue):
+            return None
+        if not flow.ready:
+            size = len(r.outputs)
+            if not fill and (size < 5 or size - flow.last_wave < 4):
+                return None
+            eligible = [
+                pid
+                for pid in self._ai_player_ids
+                if self._may_schedule(state, pid)
+                and r.speech_counts.get(pid)
+                and not self._open_questions(pid)
+            ]
+            targets = {pid: self.reasoning.stated_target(pid, state.day) for pid in eligible}
+            cues = flow.select(state, r, self._personalities, eligible, targets)
+            if not cues:
+                return None
+            lines = await asyncio.gather(
+                *(
+                    self._agents[c.seat].react(*prompt(state, c, self._personalities[c.seat]))
+                    for c in cues
+                )
+            )
+            if state.phase != Phase.DISCUSSION or state.day != r.day:
+                return None
+            if human != sum(
+                m.day == state.day
+                and m.channel.value == "public"
+                and state.players[m.author_id].is_human
+                for m in state.chat_log
+            ):
+                return None
+            flow.ready.extend(zip(cues, lines, strict=True))
+        while flow.ready:
+            cue, line = flow.ready.pop(0)
+            if (
+                self._may_schedule(state, cue.seat)
+                and not self._open_questions(cue.seat)
+                and acceptable(line, state)
+                and r.outputs[-1][0] != cue.seat
+            ):
+                return cue, line
+            self._record_event("reaction_discarded")
+        return None
+
     def _next_discussion_speaker(
-        self, state: GameState, round_state: DiscussionRoundState
+        self, state: GameState, round_state: DiscussionRoundState, *, closing: bool = False
     ) -> tuple[str | None, str]:
         if self.reasoning is not None:
             reassessing = self.reasoning.take_reassessment_speakers()
@@ -1328,6 +1435,8 @@ class AICoordinator:
             unheard = self._take_unheard_seat(state, round_state, book)
             if unheard is not None:
                 return unheard, _OPEN_FLOOR_STAGE
+        if book.conversation and not closing:
+            return None, "free_exchange"
         # No seat is appointed to argue against the majority any more (the
         # "minority review" turn): when the talk piles onto one person, the
         # pushback should come from whoever at the table feels it, as it does
@@ -1452,6 +1561,8 @@ class AICoordinator:
         book = self._round_book
         if book is None or book.round_state is not round_state:
             book = _RoundBook(round_state=round_state)
+            if self._conversational:
+                book.conversation = Conversation(self._seed)
             self._round_book = book
         return book
 
@@ -2295,6 +2406,16 @@ class AICoordinator:
                     task = "analysis"
                 else:
                     task = "speech"
+                if self._conversational:
+                    if task == "speech" and stage in ("initial_view", "open_floor"):
+                        task = "analysis"
+                    if stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate"):
+                        style = self._personalities[player_id]
+                        system += (
+                            f"\n{style.thinking_style}。plan_noteに判断を残す。"
+                            "公開文は一論点、初日は12〜22字、以降は18〜30字。"
+                            "必要な結果や回答は省かない。"
+                        )
                 with calling_as(task=task):
                     output = await agent.generate_discussion(system, messages)
             finally:
@@ -3130,6 +3251,25 @@ class AICoordinator:
                     else None
                 ),
             )
+            if self._conversational:
+                style = self._personalities[player_id]
+                system += (
+                    f"\n投票時の判断の癖：{style.thinking_style}。{style.emotional_tendency}。"
+                    "発言の少なさだけで狼と決めず、誰の問いに何を答えたかを確認。"
+                    "自分の見立てと指定を区別し、変えた時は根拠を一つ示す。"
+                )
+                last = next(
+                    (
+                        v.target_id
+                        for v in reversed(state.vote_records)
+                        if v.day == state.day and v.voter_id == player_id
+                    ),
+                    None,
+                )
+                if last in candidates and last is not None:
+                    system += (
+                        f"再投票。前票は{state.players[last].name}。動かす材料がなければ維持。"
+                    )
             with calling_as(task="endgame" if len(state.alive_ids()) <= 4 else "vote"):
                 output = await self._agents[player_id].generate_vote(
                     system, messages, candidates, preferred_targets=self._belief_targets(player_id)
