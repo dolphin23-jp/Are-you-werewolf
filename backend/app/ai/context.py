@@ -19,6 +19,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from app.ai import pack
 from app.ai.deception import FakeClaimGuard, WolfDeceptionAssignment
 from app.ai.knowledge_base import KnowledgeBase, KnowledgeContext
 from app.ai.personalities import (
@@ -397,6 +398,8 @@ class ContextBuilder:
         observer_player_ids: set[str] | None = None,
         engine: str = "legacy",
         skills: Mapping[str, str] | None = None,
+        standard: bool = False,
+        fox_cover: RoleName | None = None,
     ) -> None:
         self._personalities = personalities
         # Each seat's skill (`reasoning.skill.Skill` values): which grey-reading
@@ -410,6 +413,8 @@ class ContextBuilder:
         # the structured prompt that legacy and v2 were measured on.
         self._engine = engine
         self._chat = engine == "v3"
+        self._standard = standard
+        self._fox_cover = fox_cover
         self._wolf_deception = wolf_deception
         self._madman_fake_role = madman_fake_role
         self._fake_claim_guard = fake_claim_guard
@@ -791,10 +796,19 @@ class ContextBuilder:
                 # later called its executed partner white, which proved it
                 # fake. A medium's black on an executed partner is the result
                 # the real medium sees too (owner's decision 3).
+                partner = (
+                    pack.consent(state, player_id, state.day - 1)
+                    if self._standard and fake_role == RoleName.SEER else None
+                )
+                rule = (
+                    f"昨夜の合意で{state.players[partner].name}だけ身内切り可。"
+                    "他の生存仲間への黒は禁止。相談を漏らさない。"
+                    if partner else "生きている仲間を黒と名指ししてはいけません"
+                )
                 lines.append(
                     f"あなたは「{ROLE_DEFINITIONS[fake_role].label_ja}」を騙る担当です。"
                     f"{_FAKE_RESULT_COLOURS}"
-                    "生きている仲間を黒と名指ししてはいけません"
+                    f"{rule}"
                     "（処刑された仲間の霊媒結果を黒と言うのは、本物の霊媒と同じ結果なので構いません）。"
                 )
             else:
@@ -812,6 +826,9 @@ class ContextBuilder:
             # (owner decision on review 1-B3).
             lines.append("あなたはまだ霊媒COしていない。17Aでは1日目COが普通")
 
+        if player.role == RoleName.FOX and self._fox_cover is not None:
+            label = ROLE_DEFINITIONS[self._fox_cover].label_ja
+            lines.append(f"あなたは「{label}」を騙る方針。{_FAKE_RESULT_COLOURS}")
         if player.role == RoleName.MADMAN and self._madman_fake_role is not None:
             fake_label = ROLE_DEFINITIONS[self._madman_fake_role].label_ja
             lines.append(f"あなたの戦略: 「{fake_label}」を騙ってください。{_FAKE_RESULT_COLOURS}")
@@ -2030,6 +2047,8 @@ class ContextBuilder:
         fake_role = self._wolf_deception.fake_role_by_player.get(player_id)
         if player.role == RoleName.MADMAN:
             fake_role = self._madman_fake_role
+        if player.role == RoleName.FOX:
+            fake_role = self._fox_cover
         own_claims = {
             declaration.claimed_role
             for declaration in state.co_declarations

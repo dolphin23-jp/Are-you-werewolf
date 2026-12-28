@@ -25,6 +25,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
+from app.ai import pack
 from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
@@ -690,8 +691,19 @@ class AICoordinator:
 
         wolf_ids = [p.player_id for p in state.players_by_role(RoleName.WEREWOLF)]
         madman = state.players_by_role(RoleName.MADMAN)
-        wolf_deception = assign_wolf_deception(wolf_ids, seed=seed)
-        madman_strategy_name, madman_fake_role = assign_madman_strategy(seed=seed)
+        fox_cover = None
+        if self._conversational:
+            wolf_deception = pack.deal([p for p in wolf_ids if p in self._ai_player_ids], seed)
+            madman_fake_role = pack.cover(seed, RoleName.MADMAN)
+            madman_strategy_name = f"fake_{madman_fake_role.value}" if madman_fake_role else "lurk"
+            fox_cover = pack.cover(seed, RoleName.FOX)
+        else:
+            wolf_deception = assign_wolf_deception(wolf_ids, seed=seed)
+            madman_strategy_name, madman_fake_role = assign_madman_strategy(seed=seed)
+        self._fox_plans = {
+            p.player_id: fox_cover for p in state.players_by_role(RoleName.FOX)
+            if fox_cover is not None and p.player_id in self._ai_player_ids
+        }
         fake_claim_guard = FakeClaimGuard(wolf_team_ids=set(wolf_ids))
         self._wolf_deception = wolf_deception
         self._madman_fake_role_by_player = {
@@ -699,7 +711,11 @@ class AICoordinator:
         }
         if reasoning is not None:
             reasoning.planned_claims.update(
-                {**wolf_deception.fake_role_by_player, **self._madman_fake_role_by_player}
+                {
+                    **wolf_deception.fake_role_by_player,
+                    **self._madman_fake_role_by_player,
+                    **self._fox_plans,
+                }
             )
 
         self._day_summaries = DaySummaryManager()
@@ -709,6 +725,8 @@ class AICoordinator:
             wolf_deception=wolf_deception,
             madman_fake_role=madman_fake_role if madman else None,
             fake_claim_guard=fake_claim_guard,
+            standard=self._conversational,
+            fox_cover=fox_cover,
             observer_player_ids=self._observer_player_ids,
             engine=self._engine,
             skills=(
@@ -754,6 +772,7 @@ class AICoordinator:
                     "wolf_pattern": wolf_deception.pattern_name,
                     "wolf_pattern_label": wolf_deception.pattern_label,
                     "fake_role_by_player": {
+                        **{pid: role.value for pid, role in self._fox_plans.items()},
                         **{
                             pid: role.value
                             for pid, role in wolf_deception.fake_role_by_player.items()
@@ -806,6 +825,10 @@ class AICoordinator:
             note = self._conviction.note(state, player_id, seat.traits, seat.solver)
             if note:
                 memo += "\n" + note
+        if self._conversational:
+            strategy = pack.tactics(state, player_id, self.reasoning.planned_claims.get(player_id))
+            if strategy:
+                memo += "\n" + strategy
         return memo
 
     def _required_lines(
@@ -876,6 +899,8 @@ class AICoordinator:
             return f"fake_{self._wolf_deception.fake_role_by_player[player_id].value}"
         if player_id in self._wolf_deception.lurking_player_ids:
             return "lurker"
+        if player_id in self._fox_plans:
+            return f"fake_{self._fox_plans[player_id].value}"
         if player_id in self._madman_fake_role_by_player:
             return f"fake_{self._madman_fake_role_by_player[player_id].value}"
         return None
@@ -1232,6 +1257,7 @@ class AICoordinator:
         # bluffer whose story collapsed. Only the freemason leader used to be
         # here, so a planned seer counter-CO could simply never get a turn.
         planned_fake_roles = {
+            **self._fox_plans,
             **self._wolf_deception.fake_role_by_player,
             **self._madman_fake_role_by_player,
         }
@@ -2605,13 +2631,6 @@ class AICoordinator:
             # Agreement with no new argument is a reaction, not an analysis. Cut at a
             # sentence boundary so the shortened line still reads as finished Japanese.
             output.public_message = truncate_at_sentence(output.public_message, _REACTION_MAX_CHARS)
-        if not notes_missing:
-            # A turn written in code, or answered through the brief contract,
-            # carries no notes. Storing its empty memo would wipe the last thing
-            # the model actually thought.
-            self._context.set_reasoning_memo(
-                player_id, output.reasoning_memo.model_dump(), day=state.day, stage=stage
-            )
         # The claims this turn publishes are decided before it is spoken, so the
         # message can be made to state them. Dropping a declared verdict because
         # the prose forgot to name its target is how a result silently vanishes.
@@ -2621,6 +2640,29 @@ class AICoordinator:
             speaker_id=player_id,
             names_only=self.model_decides,
         )
+        if self._conversational and state.players[player_id].role == RoleName.WEREWOLF:
+            for draft in drafts:
+                if (
+                    draft.event_type in self._NEW_RESULT_EVENTS
+                    and draft.result_is_werewolf and draft.target_id
+                    and draft.target_id in state.alive_ids()
+                    and state.players[draft.target_id].role == RoleName.WEREWOLF
+                    and not (
+                        draft.role == RoleName.SEER
+                        and self._deception_role(player_id) == "fake_seer"
+                        and draft.referenced_day in (None, state.day - 1)
+                        and pack.consent(state, player_id, state.day - 1) == draft.target_id
+                    )
+                ):
+                    self._record_event("unplanned_partner_black")
+                    return None
+        if not notes_missing:
+            # A turn written in code, or answered through the brief contract,
+            # carries no notes. Storing its empty memo would wipe the last thing
+            # the model actually thought.
+            self._context.set_reasoning_memo(
+                player_id, output.reasoning_memo.model_dump(), day=state.day, stage=stage
+            )
         # What the model itself wrote, measured before code puts the canonical
         # CO and result sentences in front of it: the stage cap and the register
         # are the model's to answer for, the prefix is not. A turn code wrote
@@ -3779,6 +3821,8 @@ class AICoordinator:
             return
 
         if state.day == 0:
+            if self._conversational:
+                await self._run_wolf_chat_round(controller, state)
             if state.pending_divine is None:
                 seer_id = self._find_ai_with_role(state, RoleName.SEER)
                 if seer_id is not None:
@@ -3982,10 +4026,17 @@ class AICoordinator:
             # v3 lets each wolf talk: the chat is where the attack gets decided.
             await self._run_team_plan(controller, state, wolf_ids, "wolf")
             return
+        if self._conversational:
+            # Let the seer respond to a partner's offer, not anticipate it.
+            wolf_ids.sort(
+                key=lambda p: self._deception_role(p) == "fake_seer", reverse=state.day == 0
+            )
         for pid in wolf_ids:
             system, messages = self._context.build_wolf_chat_context(
                 state, pid, board_memo=self._memo_for(state, pid)
             )
+            if self._conversational:
+                system += "\n" + pack.night_job(state, pid, self._wolf_deception)
             output = await self._agents[pid].generate_wolf_chat(system, messages)
             self._record(
                 state,
