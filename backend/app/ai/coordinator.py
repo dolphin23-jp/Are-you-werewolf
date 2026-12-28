@@ -25,7 +25,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
-from app.ai import pack
+from app.ai import pack, village
 from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
@@ -658,6 +658,11 @@ class AICoordinator:
         # line code wrote). The closing turns read their candidate from it: a
         # plan-note hang target the line never names is not a designation.
         self._last_model_text = ""
+        self._conversational = (
+            model_decides
+            and reasoning is not None
+            and getattr(_unwrap_provider(provider), "model", None) == "standard"
+        )
         self._freemason_public_plan: tuple[str, str, bool] | None = None
         self._freemason_death_announced: set[str] = set()
         freemasons = [
@@ -668,7 +673,8 @@ class AICoordinator:
         if len(freemasons) == 2:
             plan_rng = random.Random(f"{seed}:freemason-public-plan")
             leader, partner = plan_rng.sample(freemasons, 2)
-            self._freemason_public_plan = (leader, partner, plan_rng.random() < 0.5)
+            rate = village.FULL_REVEAL if self._conversational else 0.5
+            self._freemason_public_plan = (leader, partner, plan_rng.random() < rate)
         self._metrics = getattr(provider, "_metrics", None)
         # Present in v2 and v3. In v2 votes, night actions and the speaking
         # order are decided in code and the model is asked for wording alone.
@@ -678,9 +684,6 @@ class AICoordinator:
         # night are the model's call, made from a board memo instead of a
         # brief. `model_decides` without a runtime is just legacy.
         self.model_decides = bool(model_decides and reasoning is not None)
-        self._conversational = (
-            self.model_decides and getattr(_unwrap_provider(provider), "model", None) == "standard"
-        )
         self._engine = "v3" if self.model_decides else ("v2" if reasoning is not None else "legacy")
         # Every state-consistency repair and every say-one-thing-vote-another
         # discrepancy lands here, so a game can be audited after the fact
@@ -827,6 +830,7 @@ class AICoordinator:
                 memo += "\n" + note
         if self._conversational:
             strategy = pack.tactics(state, player_id, self.reasoning.planned_claims.get(player_id))
+            strategy = strategy or village.guidance(state, player_id)
             if strategy:
                 memo += "\n" + strategy
         return memo
@@ -2283,7 +2287,7 @@ class AICoordinator:
                     claim.target_id == player_id and claim.is_werewolf
                     for claim in state.public_result_claims
                 )
-                if leader_alive and not under_black:
+                if leader_alive and not under_black and not self._delayed_reveal(state, player_id):
                     output.timing = "hold"
                     output.intent = "normal"
                     output.public_claim_role = None
@@ -3014,6 +3018,21 @@ class AICoordinator:
                 preferred.append(value)
         return preferred
 
+    def _delayed_reveal(self, state: GameState, player_id: str) -> bool:
+        """One stable draw per day, only after the other AI mason has come out."""
+        if not self._conversational or not self._freemason_public_plan or state.day < 2:
+            return False
+        leader, partner, full = self._freemason_public_plan
+        if full or partner != player_id or not state.players[leader].alive:
+            return False
+        if not any(
+            c.player_id == leader and c.claimed_role == RoleName.FREEMASON
+            for c in state.co_declarations
+        ):
+            return False
+        rng = random.Random(f"{self._seed}:reveal:{state.day}:{partner}")
+        return rng.random() < village.DELAYED_REVEAL
+
     def _freemason_must_hide(self, state: GameState, player_id: str) -> bool:
         if self._freemason_public_plan is None:
             return False
@@ -3029,6 +3048,7 @@ class AICoordinator:
             player_id == partner
             and state.players[leader].alive
             and not partner_under_black
+            and not self._delayed_reveal(state, player_id)
             and (not full_reveal or not named_for_confirmation)
             and not any(claim.player_id == player_id for claim in state.co_declarations)
         )
@@ -3048,6 +3068,8 @@ class AICoordinator:
                 return "共有者として報告します。相方は死亡しました。"
             return None
         if player_id == leader:
+            if self._conversational and not state.players[partner].alive:
+                return "共有者CO。相方は死亡しました。"
             if full_reveal:
                 return f"共有者CO。相方は{self._spoken_label(state, partner)}です。"
             return "共有者CO。相方は生存しています。"
@@ -3055,7 +3077,10 @@ class AICoordinator:
             claim.target_id == player_id and claim.is_werewolf
             for claim in state.public_result_claims
         )
-        if player_id == partner and (not state.players[leader].alive or partner_under_black):
+        if player_id == partner and (
+            not state.players[leader].alive or partner_under_black
+            or self._delayed_reveal(state, player_id)
+        ):
             status = "死亡した" if not state.players[leader].alive else ""
             return f"共有者CO。相方は{status}{self._spoken_label(state, leader)}です。"
         return None
@@ -3872,6 +3897,8 @@ class AICoordinator:
         candidates = [pid for pid in candidates if pid not in self._observer_player_ids]
         if not candidates:
             return
+        if self._conversational:
+            candidates = village.fresh(state, seer_id, candidates)
         system, messages = self._context.build_night_action_context(
             state, seer_id, "divine", candidates, board_memo=self._memo_for(state, seer_id)
         )
@@ -3879,8 +3906,17 @@ class AICoordinator:
         if coded is not None:
             output = coded
         else:
+            preferred = self._belief_targets(seer_id)
+            if self._conversational and state.day:
+                options = candidates.copy()
+                random.Random(f"{self._seed}:seer:{state.day}").shuffle(options)
+                ranked = village.priorities(state, seer_id, options, [])
+                system += "\n比較候補（他も可）：" + "、".join(
+                    state.players[p].name for p in ranked[:3]
+                )
+                preferred = ranked
             output = await self._agents[seer_id].generate_night_action(
-                system, messages, candidates, preferred_targets=self._belief_targets(seer_id)
+                system, messages, candidates, preferred_targets=preferred
             )
         self._record(state, seer_id, "night_action", text=output.reason, target=output.target)
         if self._submit_audited_night_action(
@@ -3910,6 +3946,13 @@ class AICoordinator:
             for value in (memo.get("trusted_seer"), *(memo.get("trusted") or []))
             if isinstance(value, str) and value
         ]
+        if self._conversational:
+            options = candidates.copy()
+            random.Random(f"{self._seed}:hunter:{state.day}").shuffle(options)
+            trusted = village.priorities(state, hunter_id, options, trusted)
+            system += "\n護衛比較候補（他も可）：" + "、".join(
+                state.players[p].name for p in trusted[:3]
+            )
         coded = self._coded_night_target(hunter_id, "guard", candidates)
         if coded is not None:
             output = coded
