@@ -133,3 +133,29 @@ async def test_standard_shared_budget_and_routing(monkeypatch):
     with pytest.raises(BudgetExceeded):
         await turn("endgame")
     assert create.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_out_of_credits_stops_without_retries_or_phantom_cost(monkeypatch):
+    import httpx
+    from openai import RateLimitError
+
+    settings = Settings(werewolf_llm_provider="openai", openai_api_key="test")
+    provider, _, budget = build_session_provider(settings, seed=1)
+    exc = RateLimitError(
+        "You have no credits remaining.",
+        response=httpx.Response(
+            429, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+        ),
+        body={"code": "insufficient_quota"},
+    )
+    create = AsyncMock(side_effect=exc)
+    monkeypatch.setattr(provider.inner._client.chat.completions, "create", create)
+    with pytest.raises(BudgetExceeded, match="credits"):
+        await provider.generate_structured(
+            system="test", messages=[Message("user", "test")], response_schema=Vote
+        )
+    create.assert_awaited_once()
+    assert budget.used_requests == 1
+    assert budget.reserved_cost == 0
+    assert budget.estimated_cost == 0

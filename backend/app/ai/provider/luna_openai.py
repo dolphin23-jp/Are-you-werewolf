@@ -318,6 +318,10 @@ class LunaOpenAIProvider:
             if prompt:
                 cost = prompt * input_rate + completion * output_rate
             return response
+        except RateLimitError:
+            # A rejected request never generated billable tokens.
+            cost = 0.0
+            raise
         finally:
             # Keep the estimate on timeouts or missing usage.
             budget.settle(reserved, cost)
@@ -357,6 +361,16 @@ class LunaOpenAIProvider:
                 # and never raise the budget-exhausted notice.
                 raise
             except Exception as exc:
+                if (
+                    self._official_openai
+                    and isinstance(exc, RateLimitError)
+                    and (
+                        getattr(exc, "code", None)
+                        in {"insufficient_quota", "billing_hard_limit_reached"}
+                        or "no credits remaining" in str(exc).lower()
+                    )
+                ):
+                    raise BudgetExceeded("OpenAI API credits exhausted (HTTP 429)") from exc
                 last_error = exc
                 adapted = self._dialect.adapt(exc)
                 if not adapted and not _is_retryable(exc):
