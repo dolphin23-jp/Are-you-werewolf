@@ -3,7 +3,7 @@ import { useGameStore } from "../state/gameStore";
 
 /** Polling fallback/complement to the WebSocket stream: guarantees the view
  * eventually catches up even if a push event is missed. */
-export function useGamePolling(intervalMs = 2500): void {
+export function useGamePolling(intervalMs = import.meta.env.MODE === "pages" ? 1000 : 2500): void {
   const sessionId = useGameStore((s) => s.sessionId);
   const refreshView = useGameStore((s) => s.refreshView);
   const refreshDebug = useGameStore((s) => s.refreshDebug);

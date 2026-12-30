@@ -1,0 +1,307 @@
+"""Seeded, browser-local opponents. No model, network, or server dependencies."""
+
+from __future__ import annotations
+
+import random
+from collections import Counter
+
+from app.engine.game import GameController
+from app.engine.roles import RoleName as Role
+from app.engine.state import ChatChannel, ChatMessage, DeathCause
+
+
+class Bots:
+    def __init__(self, game: GameController, seed: int | None = None):
+        self.game = game
+        self.state = game.state
+        self.rng = random.Random(None if seed is None else f"pages-{seed}")
+        self.plans: dict[str, str] = {}
+        self.answered: set[str] = set()
+        self.used_lines: set[str] = set()
+        # Decide who will bluff once per game. A liar does not get to consult
+        # the actual seer's results or see any other faction's night actions.
+        wolves = [p for p in self._bots() if self._role(p) == Role.WEREWOLF]
+        self.wolf_seer = self.rng.choice(wolves) if wolves else None
+        self.madman_claim = self.rng.choice([Role.SEER, Role.MEDIUM])
+
+    def _bots(self) -> list[str]:
+        return [
+            p.player_id
+            for p in self.state.alive_players()
+            if p.player_id != "p0" and not p.is_human
+        ]
+
+    def _role(self, pid: str) -> Role:
+        return self.state.players[pid].role
+
+    def _name(self, pid: str) -> str:
+        return self.state.players[pid].name
+
+    def _allies(self, pid: str) -> list[str]:
+        role = self._role(pid)
+        if role not in (Role.WEREWOLF, Role.FREEMASON):
+            return []
+        return [p.player_id for p in self.state.players_by_role(role) if p.player_id != pid]
+
+    def _claim(self, pid: str) -> Role | None:
+        if pid == self.wolf_seer:
+            return Role.SEER
+        role = self._role(pid)
+        if role == Role.MADMAN:
+            return self.madman_claim
+        return role if role in (Role.SEER, Role.MEDIUM, Role.FREEMASON) else None
+
+    def night(self) -> None:
+        state = self.state
+        alive = state.alive_ids()
+        claims = {c.player_id: c.claimed_role for c in state.co_declarations}
+        for pid in self._bots():
+            role = self._role(pid)
+            others = [p for p in alive if p != pid]
+            if role == Role.SEER and state.pending_divine is None:
+                seen = {r.target_id for r in state.divine_records if r.seer_id == pid}
+                # Pages gives everyone a playable first discussion, including a
+                # human fox. Apply the same opening restriction for every role.
+                legal = [
+                    p for p in others if p != state.first_victim_id and (state.day or p != "p0")
+                ]
+                fresh = [p for p in legal if p not in seen]
+                gray = [p for p in fresh if p not in claims]
+                if legal:
+                    target = self.rng.choice(gray or fresh or legal)
+                    self.game.submit_night_action(pid, "divine", target)
+            elif role == Role.FREEMASON:
+                if any(p in alive for p in self._allies(pid)):
+                    text = "朝になったら二人で共有COしよう。相方の確認もよろしく。"
+                    if state.day:
+                        text = (
+                            f"明日は{self._name(self.rng.choice(others))}の投票理由を聞きたいな。"
+                        )
+                    self.game.chat(pid, text, "freemason")
+            elif role == Role.WEREWOLF:
+                if state.day == 0:
+                    text = "占いを騙るよ。仲間への票も、必要なら遠慮しないで。"
+                    if pid != self.wolf_seer:
+                        text = "潜伏するね。初日はあまり庇い合わずにいこう。"
+                    self.game.chat(pid, text, "wolf")
+                elif pid == self.game.alpha_wolf_id and state.pending_attack is None:
+                    targets = [p for p in others if p not in self._allies(pid)]
+                    priority = [p for p in targets if p in claims]
+                    pool = priority if priority and self.rng.random() < 0.65 else targets
+                    target = self.rng.choice(pool)
+                    self.game.chat(pid, f"今夜は{self._name(target)}を襲うよ。", "wolf")
+                    self.game.submit_night_action(pid, "attack", target)
+                elif self.game.alpha_wolf_id == "p0":
+                    self.game.chat(pid, "護衛が入りそうな所を外すのもありだね。", "wolf")
+            elif role == Role.HUNTER and state.day and state.pending_guard is None:
+                priority = [p for p in others if claims.get(p) in (Role.SEER, Role.MEDIUM)]
+                target = self.rng.choice(priority or others)
+                self.game.submit_night_action(pid, "guard", target)
+
+    def discussion(self) -> list[str]:
+        self.plans.clear()
+        self.used_lines.clear()
+        speakers = self._bots()
+        self.rng.shuffle(speakers)
+        # Announcements early, followed by a short second round for replies.
+        speakers.sort(key=lambda p: self._claim(p) is None)
+        return speakers + self.rng.sample(speakers, min(4, len(speakers)))
+
+    def _bluff(self, pid: str, claim: Role) -> tuple[str, bool] | None:
+        state = self.state
+        last = state.day - 1
+        if claim == Role.MEDIUM:
+            for d in state.death_records:
+                if d.day == last and d.cause == DeathCause.EXECUTED:
+                    return d.player_id, self.rng.random() < 0.35
+            return None
+        # Everyone sees whether two people died overnight, but not which was
+        # cursed. A fake seer must be ready to explain a possible double death.
+        corpses = [
+            d.player_id
+            for d in state.death_records
+            if d.day == last and d.cause != DeathCause.EXECUTED
+        ]
+        used = {r.target_id for r in state.public_result_claims if r.claimant_id == pid}
+        if len(corpses) == 2:
+            options = [p for p in corpses if p != state.first_victim_id and p not in used]
+            if options:
+                return self.rng.choice(options), False
+        candidates = [p for p in state.alive_ids() if p != pid and p not in used]
+        if not candidates:
+            return None
+        target = self.rng.choice(candidates)
+        black = target not in self._allies(pid) and self.rng.random() < (0.2 if last == 0 else 0.45)
+        return target, black
+
+    def _announce(self, pid: str) -> bool:
+        state = self.state
+        claim = self._claim(pid)
+        if claim is None:
+            return False
+        debut = not any(c.player_id == pid for c in state.co_declarations)
+        if claim == Role.FREEMASON:
+            if not debut:
+                return False
+            partner = self._allies(pid)[0]
+            text = f"共有者CO。相方は{self._name(partner)}です。"
+            source = self.game.chat(pid, text)
+            self.game.co(pid, claim, source)
+            self.game.claim_freemason_partner(pid, partner, source)
+            return True
+
+        if any(r.claimant_id == pid and r.day == state.day for r in state.public_result_claims):
+            return False
+        last = state.day - 1
+        if self._role(pid) == claim:
+            records = state.divine_records if claim == Role.SEER else state.medium_records
+            result = next(((r.target_id, r.is_werewolf) for r in records if r.day == last), None)
+        else:
+            result = self._bluff(pid, claim)
+        if result is None:
+            if debut and claim == Role.MEDIUM:
+                text = self._line(
+                    [
+                        "霊媒師CO。明日、処刑された人の色を伝えるよ。",
+                        "私は霊媒師です。初日のうちに出ておきます。",
+                    ]
+                )
+                source = self.game.chat(pid, text)
+                self.game.co(pid, claim, source)
+                return True
+            return False
+        target, black = result
+        name, color = self._name(target), "黒" if black else "白"
+        if claim == Role.SEER:
+            text = ("占い師CO。" if debut else "") + f"昨夜の占いは{name}、結果は{color}。"
+            if black:
+                text += f"{name}の弁明を聞きたい。"
+            elif not state.players[target].alive:
+                text += "今朝の死体と重なったね。"
+        else:
+            text = f"霊媒結果、昨日処刑された{name}は{color}だったよ。"
+        source = self.game.chat(pid, text)
+        if debut:
+            self.game.co(pid, claim, source)
+        self.game.public_result(pid, claim, target, black, source, referenced_day=last)
+        return True
+
+    def _suspect(self, pid: str, choices: list[str]) -> str:
+        # Use each player's public evidence, personal preferences and allies.
+        # Pending ballots stay secret until the controller publishes the tally.
+        state = self.state
+        allies = self._allies(pid)
+        scores = {p: self.rng.uniform(0, 4) for p in choices}
+        for p in choices:
+            if p in allies:
+                scores[p] -= 7
+            if self.plans.get(pid) == p:
+                scores[p] += 2
+        for claim in state.co_declarations:
+            if claim.player_id in scores:
+                scores[claim.player_id] -= 3 if claim.claimed_role == Role.FREEMASON else 0.7
+        for r in state.public_result_claims:
+            if r.target_id in scores:
+                weight = 6 if r.claimant_id == pid else self.rng.uniform(0.4, 2.6)
+                scores[r.target_id] += weight if r.is_werewolf else -weight
+            if r.is_werewolf and r.target_id == pid and r.claimant_id in scores:
+                scores[r.claimant_id] += 3
+        for target, count in Counter(self.plans.values()).items():
+            if target in scores:
+                scores[target] += min(count, 3) * 0.3
+        return max(choices, key=scores.__getitem__)
+
+    def _reply(self, pid: str) -> ChatMessage | None:
+        for msg in reversed(self.state.chat_log):
+            if msg.day != self.state.day:
+                break
+            if msg.channel != ChatChannel.PUBLIC or msg.message_id in self.answered:
+                continue
+            addressed = self._name(pid) in msg.content and "？" in msg.content
+            if msg.author_id == "p0" or (msg.author_id != pid and addressed):
+                self.answered.add(msg.message_id)
+                return msg
+        return None
+
+    def _line(self, lines: list[str]) -> str:
+        text = self.rng.choice([t for t in lines if t not in self.used_lines] or lines)
+        self.used_lines.add(text)
+        return text
+
+    def speak(self, player_id: str) -> None:
+        pid = player_id
+        if pid not in self._bots() or self._announce(pid):
+            return
+        state = self.state
+        candidates = [p for p in state.alive_ids() if p != pid]
+        target = self._suspect(pid, candidates)
+        self.plans[pid] = target
+        name = self._name(target)
+        verdicts = [r for r in state.public_result_claims if r.target_id == target]
+        ballots = [v for v in state.vote_records if v.voter_id == target and v.day == state.day - 1]
+        reply = self._reply(pid)
+        if reply and "占い師を信じてる" in reply.content:
+            seers = [
+                c.player_id
+                for c in state.co_declarations
+                if c.claimed_role == Role.SEER and c.player_id != pid
+            ]
+            if seers:
+                pick = self._name(self.rng.choice(seers))
+                text = f"今のところ{pick}かな。明日の結果も見て考えたい。"
+            else:
+                text = "まだ判断できないな。初日犠牲者が占い師の可能性もあるし。"
+        elif reply and self._name(pid) in reply.content:
+            text = self._line(
+                [
+                    f"私は{name}に入れるよ。票が割れても変えるつもりはない。",
+                    f"今は{name}が気になる。決め手が欲しいから、もう少し話を聞かせて。",
+                    f"疑っているのは{name}。でも、便乗してくる人も気になるな。",
+                ]
+            )
+        elif len({r.is_werewolf for r in verdicts}) == 2:
+            text = f"{name}の判定が割れてる。ここを吊れば、霊媒結果で占い師を絞れそう。"
+        elif any(r.is_werewolf for r in verdicts):
+            source = next(r.claimant_id for r in verdicts if r.is_werewolf)
+            text = self._line(
+                [
+                    f"{self._name(source)}の黒を信じるなら、今日は{name}に投票したい。",
+                    f"{name}に黒か。身内切りもあるし、占いの真偽はまだ決め打てないな。",
+                    f"黒が出た{name}、今いちばん疑ってる人は誰？",
+                ]
+            )
+        elif ballots:
+            other = self._name(ballots[-1].target_id)
+            text = f"{name}、昨日{other}に投票した決め手を教えてほしい。"
+        elif verdicts:
+            text = f"{name}に白が出ても、占い師が偽物なら囲いかもしれないね。"
+        else:
+            text = self._line(
+                [
+                    f"{name}はどの占い師を信じてる？　理由も聞きたいな。",
+                    f"票を合わせる前に、{name}の意見を聞かせて。",
+                    f"今は{name}を疑ってる。明日まで残るなら占ってほしい。",
+                    f"狐のことも忘れないで。私は{name}の発言を読み直すよ。",
+                    f"私は{name}に投票するつもり。反対の人はいる？",
+                    f"{name}、もし今日の投票が割れたら誰に入れる？",
+                ]
+            )
+        if reply and reply.author_id == "p0" and self._name(pid) not in reply.content:
+            text = (
+                self.rng.choice(
+                    ["その話で思ったんだけど、", "ちょっと待って。", "私の意見もいい？ "]
+                )
+                + text
+            )
+        self.game.chat(
+            pid,
+            text,
+            reply_to=reply.message_id if reply else None,
+            quote=reply.content[:100] if reply else None,
+        )
+
+    def vote(self) -> None:
+        for pid in self._bots():
+            choices = self.state.votable_ids(pid)
+            if choices and pid not in self.state.pending_votes:
+                self.game.vote(pid, self._suspect(pid, choices))

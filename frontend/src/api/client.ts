@@ -17,6 +17,10 @@ function sameOriginWsBase(): string {
 export const WS_BASE = import.meta.env.VITE_WS_BASE_URL ?? sameOriginWsBase();
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (import.meta.env.MODE === "pages") {
+    const local = await import("./pages");
+    return local.request(path, typeof init?.body === "string" ? init.body : "{}") as Promise<T>;
+  }
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },

@@ -1,0 +1,24 @@
+// Pages serves only the compiled UI, the rules engine and its local opponents.
+// No server application, provider code, environment files or runtime CDN.
+import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+
+const dest = "dist-pages/runtime";
+await mkdir(dest, { recursive: true });
+const pkg = "node_modules/pyodide";
+const { version } = JSON.parse(await readFile(`${pkg}/package.json`, "utf8"));
+for (const file of ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]) {
+  await copyFile(`${pkg}/${file}`, `${dest}/${file}`);
+}
+const sources = {};
+for (const name of ["__init__.py", ...(await readdir("../backend/app/engine"))
+  .filter((file) => file.endsWith(".py")).map((file) => "engine/" + file),
+  "pages/__init__.py", "pages/bots.py", "pages/session.py"]) {
+  sources["app/" + name] = await readFile("../backend/app/" + name, "utf8");
+}
+await writeFile(`${dest}/game.json`, JSON.stringify(sources));
+await writeFile(`${dest}/NOTICE.txt`, `Pyodide ${version} (MPL-2.0), unmodified binaries
+Source and licenses: https://github.com/pyodide/pyodide/tree/${version}
+https://www.mozilla.org/en-US/MPL/2.0/
+CPython and standard library: https://docs.python.org/3/license.html
+`);
+await writeFile("dist-pages/.nojekyll", "");

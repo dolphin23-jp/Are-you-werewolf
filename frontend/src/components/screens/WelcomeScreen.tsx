@@ -3,6 +3,7 @@ import { createGame, startGame } from "../../api/client";
 import { useGameStore } from "../../state/gameStore";
 
 export function WelcomeScreen() {
+  const pages = import.meta.env.MODE === "pages";
   const [name, setName] = useState("あなた");
   const [loading, setLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export function WelcomeScreen() {
     <div className="screen screen--welcome">
       <h1>Are you werewolf?</h1>
       <p className="lead">AI 16人と挑む、本格チャット人狼。</p>
+      {pages && <p className="lead">ブラウザ版 · ルールベースのAIと対戦<br />ページを閉じると対戦は終了します。</p>}
       <label className="field">
         <span>あなたの名前</span>
         <input
@@ -39,7 +41,7 @@ export function WelcomeScreen() {
       </label>
       {localError && <p className="error-text">{localError}</p>}
       <button className="btn btn--primary" disabled={loading} onClick={() => void handleStart()}>
-        {loading ? "準備中..." : "ゲームを始める"}
+        {loading ? (pages ? "ゲームを読み込み中…" : "準備中...") : "ゲームを始める"}
       </button>
     </div>
   );

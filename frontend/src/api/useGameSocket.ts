@@ -22,6 +22,11 @@ export function useGameSocket(): void {
   useEffect(() => {
     if (!sessionId || !humanId) return;
 
+    if (import.meta.env.MODE === "pages") {
+      setConnected(true);
+      return () => setConnected(false);
+    }
+
     let cancelled = false;
     let socket: WebSocket | null = null;
     let retryDelay = 1000;

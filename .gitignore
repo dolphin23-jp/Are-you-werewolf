@@ -23,6 +23,7 @@ venv/
 # --- Node / frontend ---
 node_modules/
 dist/
+dist-pages/
 *.tsbuildinfo
 
 # --- Editors / OS ---
