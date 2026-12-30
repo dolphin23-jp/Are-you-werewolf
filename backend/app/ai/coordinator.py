@@ -25,7 +25,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
-from app.ai import pack, village
+from app.ai import pack, situation, village
 from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
@@ -829,6 +829,11 @@ class AICoordinator:
             if note:
                 memo += "\n" + note
         if self._conversational:
+            seat = self.reasoning.seats[player_id]
+            if hint := situation.guidance(
+                state, player_id, seat.traits, seat.belief.state.source_trust
+            ):
+                memo += "\n" + hint
             strategy = pack.tactics(state, player_id, self.reasoning.planned_claims.get(player_id))
             strategy = strategy or village.guidance(state, player_id)
             if strategy:

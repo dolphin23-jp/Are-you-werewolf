@@ -9,23 +9,29 @@ from dataclasses import dataclass, field
 from app.ai.reasoning.belief.traits import CognitiveTraits
 from app.ai.reasoning.solver.backend import Hypothesis, has_role
 from app.ai.reasoning.solver.queries import RoleSolver
+from app.ai.situation import repeat_prior
 from app.engine.phases import Phase
 from app.engine.roles import RoleName, Team
 from app.engine.state import ChatChannel, GameState
 
-# 130 archived 17A villages, vanilla villagers only. These are priors for
+# 230 archived 17A villages, vanilla villagers only. These are priors for
 # attention, not quotas for the ballot or estimates of misclassification.
-OVERNIGHT = 256 / 742
-ENDGAME = 38 / 67
+OVERNIGHT = 384 / 1213
+ENDGAME = 52 / 101
 # Only previous targets tied for first remain eligible in this engine.
-REVOTE = 265 / 307
+REVOTE = 392 / 465
 PROPOSAL = re.compile("吊ろう|吊ってほしい|吊りませんか|吊りましょう|吊ってくれ|吊りたい")
 
 
 def retention(
-    traits: CognitiveTraits, runoff: bool, repeats: int, *, endgame: bool = False
+    traits: CognitiveTraits,
+    runoff: bool,
+    repeats: int,
+    *,
+    endgame: bool = False,
+    prior: float | None = None,
 ) -> float:
-    base = REVOTE if runoff else ENDGAME if endgame else OVERNIGHT
+    base = REVOTE if runoff else prior if prior is not None else ENDGAME if endgame else OVERNIGHT
     return min(0.95, max(0.05, base + 0.18 * (traits.stubbornness - 1) + 0.06 * min(2, repeats)))
 
 
@@ -79,6 +85,16 @@ class Conviction:
         if not target or target not in candidates:
             return ""
         name = state.players[target].name
+        rng = random.Random(f"{self.seed}:{pid}:{state.day}:{state.vote_round}:{target}")
+        size = len(state.alive_ids())
+        calibrated = None
+        if target == prior and not runoff:
+            calibrated = repeat_prior(
+                state.players[pid].role, size, list(last.values()).count(target) > 1
+            )
+        keep = rng.random() < retention(
+            traits, runoff, repeats if target == own else 0, endgame=size <= 6, prior=calibrated
+        )
         if state.players[pid].team != Team.VILLAGE:
             # The opposition can misread a hidden threat too. Preserve its cover.
             threat = RoleName.FOX if state.players[pid].team == Team.WEREWOLF else RoleName.WEREWOLF
@@ -87,7 +103,11 @@ class Conviction:
                 has_role(target, threat)
             ):
                 return ""
-            stance = "以前の仮説を重めに見る" if traits.stubbornness > 1 else "別の配役も比較"
+            stance = (
+                "以前の仮説を重めに見る"
+                if (keep if prior == target else traits.stubbornness > 1)
+                else "別の配役も比較"
+            )
             return f"私見：{source}は{name}。{guess}かは不明。{stance}。本命は伏せる。"
         if not solver.is_possible(has_role(target, RoleName.WEREWOLF)):
             if not solver.is_possible(Hypothesis()):
@@ -95,10 +115,6 @@ class Conviction:
             return f"{name}狼説は自分視点で成立しない。以前そう疑ったなら訂正。非公開情報は伏せる。"
         if solver.is_forced(has_role(target, RoleName.WEREWOLF)):
             return ""
-        rng = random.Random(f"{self.seed}:{pid}:{state.day}:{state.vote_round}:{target}")
-        keep = rng.random() < retention(
-            traits, runoff, repeats if target == own else 0, endgame=len(state.alive_ids()) <= 6
-        )
         replies = {m.message_id for m in public if m.author_id == pid}
         objection = next(
             (

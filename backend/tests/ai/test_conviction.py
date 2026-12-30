@@ -22,9 +22,9 @@ def setup_board():
 
 
 def test_calibration_and_commitment():
-    assert retention(CognitiveTraits(), False, 0) == 256 / 742
-    assert retention(CognitiveTraits(), True, 0) == 265 / 307
-    assert retention(CognitiveTraits(), False, 0, endgame=True) == 38 / 67
+    assert retention(CognitiveTraits(), False, 0) == 384 / 1213
+    assert retention(CognitiveTraits(), True, 0) == 392 / 465
+    assert retention(CognitiveTraits(), False, 0, endgame=True) == 52 / 101
     firm = TRAIT_PROFILES["stubborn"]
     assert (
         retention(firm, False, 1)
