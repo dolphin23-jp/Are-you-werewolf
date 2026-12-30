@@ -9,7 +9,9 @@ from app.pages import session
 
 
 class Browser:
-    def __init__(self, seed: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, seed: int | None, monkeypatch: pytest.MonkeyPatch, mode: str = "standard"
+    ) -> None:
         self.now = 100.0
         monkeypatch.setattr(session, "monotonic", lambda: self.now)
         info = json.loads(
@@ -19,6 +21,7 @@ class Browser:
                     {
                         "human_name": "テスト",
                         "seed": seed,
+                        "mode": mode,
                     }
                 ),
             )
@@ -100,8 +103,13 @@ def test_can_skip_first_divination(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2, 3, 4, 11, 12, 13, 16, 17])
-def test_complete_game(monkeypatch: pytest.MonkeyPatch, seed: int) -> None:
-    browser = Browser(seed, monkeypatch)
+@pytest.mark.parametrize("mode", ["standard", "history"])
+def test_complete_game(monkeypatch: pytest.MonkeyPatch, seed: int, mode: str) -> None:
+    browser = Browser(seed, monkeypatch, mode)
+    assert "mock_decisions" not in browser.call("debug")
+    assert "mock_decisions" not in browser.view()
+    with pytest.raises(ValueError):
+        browser.call("transcript")
     assert browser.view()["players"][0]["alive"]
     for _ in range(350):
         view = browser.view(35)
@@ -134,5 +142,68 @@ def test_complete_game(monkeypatch: pytest.MonkeyPatch, seed: int) -> None:
     assert view["phase"] == "game_over"
     assert view["vote_history"]
     log = browser.call("transcript")
-    assert log["final_state"] == browser.call("debug")
+    debug = browser.call("debug")
+    if mode == "history":
+        assert view["mock_seed"] == seed
+        assert log["seed"] == seed and log["provider"] == "browser-history"
+        assert log["mock_decisions"] and debug.pop("mock_decisions") == log["mock_decisions"]
+        assert all(item["actor"] != "p0" for item in log["mock_decisions"])
+        messages = {m["message_id"] for m in view["public_chat"]}
+        assert log["mock_sources"]
+        assert all(item["message_id"] in messages for item in log["mock_sources"])
+    else:
+        assert log["provider"] == "browser"
+        assert "mock_mode" not in view and "mock_seed" not in view
+        assert "mock_decisions" not in log and "mock_sources" not in log
+    assert log["final_state"] == debug
     assert log["final_state"]["winner"] or log["final_state"]["is_draw"]
+
+
+def test_history_questions_and_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def round_one() -> list[dict[str, Any]]:
+        browser = Browser(2, monkeypatch, "history")
+        assert browser.view()["mock_mode"] == "history"
+        browser.call("start-discussion")
+        question = browser.call("chat", content="ハルト、誰を疑ってる？")
+        first = browser.view(3)["public_chat"][-1]
+        assert first["author_id"] == "p2" and first["reply_to"] == question["message_id"]
+        # A question about a previous message can reach an AI after its last turn.
+        for _ in range(24):
+            browser.view(35)
+        follow_up = browser.call("chat", content="どうして？", reply_to=first["message_id"])
+        lines = browser.view(3)["public_chat"]
+        assert isinstance(lines, list)
+        assert lines[-1]["author_id"] == "p2" and lines[-1]["reply_to"] == follow_up["message_id"]
+        return lines
+
+    assert round_one() == round_one()
+    generated = Browser(None, monkeypatch, "history").view()
+    assert 0 <= generated["mock_seed"] <= 2147483647
+    repeat = Browser(generated["mock_seed"], monkeypatch, "history").view()
+    assert generated["your_role"] == repeat["your_role"]
+    assert generated["first_victim_id"] == repeat["first_victim_id"]
+
+
+@pytest.mark.parametrize("seed", [-1, 2147483648, True, 3.5, "1"])
+def test_history_rejects_invalid_seed(seed: object) -> None:
+    with pytest.raises(ValueError, match="シード値"):
+        session.request_json("/api/games", json.dumps({"mode": "history", "seed": seed}))
+
+
+def test_proposal_changes_ballot_and_retraction_restores_control() -> None:
+    def ballots(*messages: str) -> dict[str, str]:
+        game = session._Session("あなた", 2, "history")
+        game.dispatch("start", {})
+        game.dispatch("start-discussion", {})
+        game.dispatch("chat", {"content": "ハルト、誰を疑ってる？"})
+        game.dispatch("discussion-control", {"action": "step"})
+        for message in messages:
+            game.dispatch("chat", {"content": message})
+        game.dispatch("end-discussion", {})
+        game.dispatch("vote", {"target_id": "p1"})
+        return {r.voter_id: r.target_id for r in game.game.state.vote_records if r.voter_id != "p0"}
+
+    control = ballots()
+    proposed = ballots("指定：ソウタ")
+    assert list(proposed.values()).count("p4") > list(control.values()).count("p4")
+    assert ballots("指定：ソウタ", "指定撤回") == control

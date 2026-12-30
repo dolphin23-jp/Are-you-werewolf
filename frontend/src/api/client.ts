@@ -35,10 +35,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function createGame(humanName: string, seed?: number): Promise<CreateGameResponse> {
+export function createGame(
+  humanName: string,
+  seed?: number,
+  mode: "standard" | "history" = "standard",
+): Promise<CreateGameResponse> {
   return request("/api/games", {
     method: "POST",
-    body: JSON.stringify({ human_name: humanName, seed }),
+    body: JSON.stringify({
+      human_name: humanName,
+      seed,
+      mode: import.meta.env.MODE === "pages" ? mode : undefined,
+    }),
   });
 }
 

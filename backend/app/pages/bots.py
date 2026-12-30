@@ -8,11 +8,13 @@ from collections import Counter
 from app.engine.game import GameController
 from app.engine.roles import RoleName as Role
 from app.engine.state import ChatChannel, ChatMessage, DeathCause
+from app.pages.phrases import PhraseBook
 
 
 class Bots:
     def __init__(self, game: GameController, seed: int | None = None):
         self.game = game
+        self.book: PhraseBook | None = None
         self.state = game.state
         self.rng = random.Random(None if seed is None else f"pages-{seed}")
         self.plans: dict[str, str] = {}
@@ -51,6 +53,21 @@ class Bots:
             return self.madman_claim
         return role if role in (Role.SEER, Role.MEDIUM, Role.FREEMASON) else None
 
+    def _night_target(
+        self, pid: str, action: str, choices: list[str], claims: dict[str, Role]
+    ) -> str:
+        if action == "divine":
+            seen = {r.target_id for r in self.state.divine_records if r.seer_id == pid}
+            fresh = [p for p in choices if p not in seen]
+            gray = [p for p in fresh if p not in claims]
+            return self.rng.choice(gray or fresh or choices)
+        if action == "attack":
+            priority = [p for p in choices if p in claims]
+            pool = priority if priority and self.rng.random() < 0.65 else choices
+            return self.rng.choice(pool)
+        priority = [p for p in choices if claims.get(p) in (Role.SEER, Role.MEDIUM)]
+        return self.rng.choice(priority or choices)
+
     def night(self) -> None:
         state = self.state
         alive = state.alive_ids()
@@ -59,16 +76,13 @@ class Bots:
             role = self._role(pid)
             others = [p for p in alive if p != pid]
             if role == Role.SEER and state.pending_divine is None:
-                seen = {r.target_id for r in state.divine_records if r.seer_id == pid}
                 # Pages gives everyone a playable first discussion, including a
                 # human fox. Apply the same opening restriction for every role.
                 legal = [
                     p for p in others if p != state.first_victim_id and (state.day or p != "p0")
                 ]
-                fresh = [p for p in legal if p not in seen]
-                gray = [p for p in fresh if p not in claims]
                 if legal:
-                    target = self.rng.choice(gray or fresh or legal)
+                    target = self._night_target(pid, "divine", legal, claims)
                     self.game.submit_night_action(pid, "divine", target)
             elif role == Role.FREEMASON:
                 if any(p in alive for p in self._allies(pid)):
@@ -86,16 +100,13 @@ class Bots:
                     self.game.chat(pid, text, "wolf")
                 elif pid == self.game.alpha_wolf_id and state.pending_attack is None:
                     targets = [p for p in others if p not in self._allies(pid)]
-                    priority = [p for p in targets if p in claims]
-                    pool = priority if priority and self.rng.random() < 0.65 else targets
-                    target = self.rng.choice(pool)
+                    target = self._night_target(pid, "attack", targets, claims)
                     self.game.chat(pid, f"今夜は{self._name(target)}を襲うよ。", "wolf")
                     self.game.submit_night_action(pid, "attack", target)
                 elif self.game.alpha_wolf_id == "p0":
                     self.game.chat(pid, "護衛が入りそうな所を外すのもありだね。", "wolf")
             elif role == Role.HUNTER and state.day and state.pending_guard is None:
-                priority = [p for p in others if claims.get(p) in (Role.SEER, Role.MEDIUM)]
-                target = self.rng.choice(priority or others)
+                target = self._night_target(pid, "guard", others, claims)
                 self.game.submit_night_action(pid, "guard", target)
 
     def discussion(self) -> list[str]:
@@ -144,7 +155,11 @@ class Bots:
             if not debut:
                 return False
             partner = self._allies(pid)[0]
-            text = f"共有者CO。相方は{self._name(partner)}です。"
+            text = "共有者CO。" + (
+                self.book.pick(self, "partner", partner)
+                if self.book
+                else f"相方は{self._name(partner)}です。"
+            )
             source = self.game.chat(pid, text)
             self.game.co(pid, claim, source)
             self.game.claim_freemason_partner(pid, partner, source)
@@ -166,13 +181,19 @@ class Bots:
                         "私は霊媒師です。初日のうちに出ておきます。",
                     ]
                 )
+                if self.book:
+                    text = self.book.pick(self, "medium_co")
                 source = self.game.chat(pid, text)
                 self.game.co(pid, claim, source)
                 return True
             return False
         target, black = result
         name, color = self._name(target), "黒" if black else "白"
-        if claim == Role.SEER:
+        if self.book:
+            prefix = self.book.pick(self, "seer_co") if debut and claim == Role.SEER else ""
+            topic = f"{claim.value}_{'black' if black else 'white'}"
+            text = prefix + self.book.pick(self, topic, target)
+        elif claim == Role.SEER:
             text = ("占い師CO。" if debut else "") + f"昨夜の占いは{name}、結果は{color}。"
             if black:
                 text += f"{name}の弁明を聞きたい。"
@@ -228,9 +249,12 @@ class Bots:
         self.used_lines.add(text)
         return text
 
-    def speak(self, player_id: str) -> None:
+    def _custom_line(self, pid: str, target: str, reply: ChatMessage | None) -> str | None:
+        return None
+
+    def speak(self, player_id: str, reply: ChatMessage | None = None) -> None:
         pid = player_id
-        if pid not in self._bots() or self._announce(pid):
+        if pid not in self._bots() or (reply is None and self._announce(pid)):
             return
         state = self.state
         candidates = [p for p in state.alive_ids() if p != pid]
@@ -239,8 +263,11 @@ class Bots:
         name = self._name(target)
         verdicts = [r for r in state.public_result_claims if r.target_id == target]
         ballots = [v for v in state.vote_records if v.voter_id == target and v.day == state.day - 1]
-        reply = self._reply(pid)
-        if reply and "占い師を信じてる" in reply.content:
+        reply = reply or self._reply(pid)
+        custom = self._custom_line(pid, target, reply)
+        if custom is not None:
+            text = custom
+        elif reply and "占い師を信じてる" in reply.content:
             seers = [
                 c.player_id
                 for c in state.co_declarations
@@ -286,7 +313,12 @@ class Bots:
                     f"{name}、もし今日の投票が割れたら誰に入れる？",
                 ]
             )
-        if reply and reply.author_id == "p0" and self._name(pid) not in reply.content:
+        if (
+            custom is None
+            and reply
+            and reply.author_id == "p0"
+            and self._name(pid) not in reply.content
+        ):
             text = (
                 self.rng.choice(
                     ["その話で思ったんだけど、", "ちょっと待って。", "私の意見もいい？ "]

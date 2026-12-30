@@ -1,0 +1,81 @@
+.screen.screen--welcome.pages-welcome {
+  padding-block: clamp(20px, 3.5dvh, 34px);
+  gap: 14px;
+}
+.screen.pages-welcome::before { width: 72px; height: 72px; }
+.pages-welcome.screen .lead { margin: -5px 0 4px; }
+.pages-welcome.screen .field { gap: 5px; }
+.pages-welcome.screen .field input { min-height: 44px; }
+.pages-mode, .pages-review { display: grid; gap: 10px; min-width: 0; }
+.pages-mode__switch {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  padding: 3px;
+  background: #090e18bf;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+.pages-mode__switch button {
+  font-size: 15px;
+  min-height: 42px;
+  color: var(--text-dim);
+  background: none;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.pages-mode__switch button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--gold);
+  border-color: var(--brass);
+  background: #d4a05e20;
+}
+.pages-mode__switch button:hover { color: var(--accent-hover); }
+.pages-mode p, .pages-mode__notice, .pages-review p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pages-mode p { text-align: left; }
+.pages-mode__notice { font-size: 12px; }
+.pages-review {
+  text-align: left;
+  padding: 14px 0;
+  border-block: 1px solid var(--border);
+  font-size: 14px;
+}
+.pages-review > p { text-align: center; }
+.pages-review strong, .pages-review a { color: var(--gold); }
+.pages-review a { display: inline-block; margin-left: 12px; text-underline-offset: 3px; }
+.pages-review label { display: flex; align-items: center; justify-content: space-between; }
+.pages-review select {
+  color: var(--text);
+  background: var(--panel-alt);
+  font: inherit;
+  font-size: 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+}
+.pages-review ul {
+  list-style: none;
+  padding: 0 8px;
+  margin: 0;
+  max-height: min(32dvh, 320px);
+  overflow: auto;
+  background: #070b14aa;
+  border-radius: 6px;
+}
+.pages-review li { padding: 10px 2px; overflow-wrap: anywhere; }
+.pages-review li + li { border-top: 1px solid var(--border); }
+.pages-review li strong { margin-right: 8px; }
+.pages-review li p { margin-top: 4px; }
+@media (max-height: 740px) {
+  .screen.screen--welcome.pages-welcome { gap: 10px; margin-block: 10px; }
+  .screen.pages-welcome::before { width: 48px; height: 48px; }
+}
+@media (max-height: 620px) {
+  .screen.pages-welcome::before { display: none; }
+}

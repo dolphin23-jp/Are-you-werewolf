@@ -10,8 +10,10 @@ async function initialize(indexURL: string) {
   ]);
   if (!response.ok) throw new Error("ゲームデータの読み込みに失敗しました");
   const sources: Record<string, string> = await response.json();
-  for (const path of ["app", "app/engine", "app/pages"]) python.FS.mkdirTree(path);
-  for (const [file, source] of Object.entries(sources)) python.FS.writeFile(file, source);
+  for (const [file, source] of Object.entries(sources)) {
+    python.FS.mkdirTree(file.slice(0, file.lastIndexOf("/")));
+    python.FS.writeFile(file, source);
+  }
   return python.runPython("from app.pages.session import request_json\nrequest_json") as
     (path: string, body: string) => string;
 }

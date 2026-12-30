@@ -12,8 +12,15 @@ for (const file of ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_
 const sources = {};
 for (const name of ["__init__.py", ...(await readdir("../backend/app/engine"))
   .filter((file) => file.endsWith(".py")).map((file) => "engine/" + file),
-  "pages/__init__.py", "pages/bots.py", "pages/session.py"]) {
+  "pages/__init__.py", "pages/bots.py", "pages/session.py", "pages/history_bots.py",
+  "pages/phrasebook.py", "pages/phrases.py",
+  "ai/board_signals.py", "ai/village.py", "ai/reasoning/belief/utility.py"]) {
   sources["app/" + name] = await readFile("../backend/app/" + name, "utf8");
+}
+// Only the pure scoring modules above run in the browser. The server package
+// initializers load providers and solver dependencies that the mock never uses.
+for (const dir of ["ai", "ai/reasoning", "ai/reasoning/belief"]) {
+  sources[`app/${dir}/__init__.py`] = "";
 }
 await writeFile(`${dest}/game.json`, JSON.stringify(sources));
 await writeFile(`${dest}/NOTICE.txt`, `Pyodide ${version} (MPL-2.0), unmodified binaries

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from secrets import token_hex
+from secrets import randbelow, token_hex
 from time import monotonic
 from typing import Any
 
@@ -17,7 +17,9 @@ from app.engine.game import GameController, PlayerSpec
 from app.engine.phases import Phase
 from app.engine.roles import RoleAssigner, RoleName
 from app.engine.speech_events import current_role_claim
+from app.engine.state import ChatMessage
 from app.pages.bots import Bots
+from app.pages.history_bots import HistoryBots
 
 HUMAN = "p0"
 AI_NAMES = (
@@ -89,13 +91,21 @@ def _record_claims(game: GameController, text: str, source: str) -> None:
 
 
 class _Session:
-    def __init__(self, name: str, seed: int | None) -> None:
+    def __init__(self, name: str, seed: int | None, mode: str = "standard") -> None:
+        if mode not in ("standard", "history"):
+            raise ValueError("対戦モードが無効です")
+        if mode == "history":
+            if seed is None:
+                seed = randbelow(2**31)
+            elif type(seed) is not int or not 0 <= seed < 2**31:
+                raise ValueError("シード値は0〜2147483647の整数で入力してください")
         self.id = token_hex(6)
         self.seed = seed
         self.names = {f"p{i}": n for i, n in enumerate((name, *AI_NAMES))}
         specs = [PlayerSpec(pid, n, pid == HUMAN) for pid, n in self.names.items()]
         self.game = GameController(self.id, specs, seed)
-        self.bots = Bots(self.game, seed)
+        self.bots = HistoryBots(self.game, seed) if mode == "history" else Bots(self.game, seed)
+        self.questions: dict[str, ChatMessage] = {}
         self.human = self.game.state.players[HUMAN]
         self.speakers: list[str] = []
         self.spoken = 0
@@ -126,7 +136,8 @@ class _Session:
             if not self.human.alive:
                 self._end_discussion(now)
             return
-        self.bots.speak(self.speakers[self.spoken])
+        speaker = self.speakers[self.spoken]
+        self.bots.speak(speaker, self.questions.pop(speaker, None))
         self.spoken += 1
         self.waiting = (
             self.human.alive and not self.paused and self.spoken == len(self.speakers) // 2
@@ -137,6 +148,7 @@ class _Session:
         if self.game.state.phase != Phase.DISCUSSION:
             raise ValueError("議論中ではありません")
         self.game.end_discussion()
+        self.questions.clear()
         self.speakers = []
         self.spoken = 0
         self.paused = self.waiting = False
@@ -180,7 +192,33 @@ class _Session:
             ai_budget_exhausted=False,
             ai_cost_usd=None,
         )
+        if isinstance(self.bots, HistoryBots):
+            view.update(mock_mode="history", mock_seed=self.seed)
         return view
+
+    def _queue_question(self, message: ChatMessage) -> None:
+        """Give the addressee a reply even after the last scheduled speech."""
+        if not re.search(r"[?？]", message.content):
+            return
+        state = self.game.state
+        living = [p for p in state.alive_ids() if p != HUMAN]
+        target = next(
+            (p for p in living if message.content.lstrip("@＠").startswith(self.names[p])),
+            None,
+        )
+        if not target and message.reply_to:
+            target = next(
+                (m.author_id for m in reversed(state.chat_log) if m.message_id == message.reply_to),
+                None,
+            )
+        if target is None or target not in living:
+            return
+        # Coalesce rapid follow-ups per addressee without consuming a scheduled
+        # announcement. Other players must not answer on the addressee's behalf.
+        self.bots.answered.add(message.message_id)
+        if target not in self.questions:
+            self.speakers.insert(self.spoken, target)
+        self.questions[target] = message
 
     def _chat(self, body: dict[str, Any], now: float) -> str:
         channel = body.get("channel", "public")
@@ -194,6 +232,8 @@ class _Session:
         )
         if channel == "public":
             _record_claims(self.game, content, source)
+            if isinstance(self.bots, HistoryBots):
+                self._queue_question(self.game.state.chat_log[-1])
             self.waiting = False
             self.due = now + TURN_SECONDS
         return source
@@ -205,11 +245,14 @@ class _Session:
         if action == "view":
             return self._poll(now)
         if action == "debug":
-            return game.get_debug_view()
+            debug = game.get_debug_view()
+            if state.phase == Phase.GAME_OVER and isinstance(self.bots, HistoryBots):
+                debug["mock_decisions"] = self.bots.decisions
+            return debug
         if action == "transcript":
             if state.phase != Phase.GAME_OVER:
                 raise ValueError("解析用ログはゲーム終了後に取得できます")
-            return {
+            log: dict[str, Any] = {
                 "game_id": self.id,
                 "seed": self.seed,
                 "provider": "browser",
@@ -218,6 +261,13 @@ class _Session:
                 "teams": {k: p.team for k, p in state.players.items()},
                 "final_state": game.get_debug_view(),
             }
+            if isinstance(self.bots, HistoryBots) and self.bots.book:
+                log.update(
+                    provider="browser-history",
+                    mock_decisions=self.bots.decisions,
+                    mock_sources=self.bots.book.sources,
+                )
+            return log
         if state.phase == Phase.GAME_OVER:
             raise ValueError("ゲームは終了しました")
         if action == "start":
@@ -284,7 +334,9 @@ def request_json(path: str, body_json: str) -> str:
         name = body.get("human_name", "あなた")
         if not isinstance(name, str) or len(name) > 32:
             raise ValueError("名前は32文字以内で入力してください")
-        _session = _Session(name.strip() or "あなた", body.get("seed"))
+        _session = _Session(
+            name.strip() or "あなた", body.get("seed"), body.get("mode", "standard")
+        )
         result = {
             "session_id": _session.id,
             "human_player_id": HUMAN,

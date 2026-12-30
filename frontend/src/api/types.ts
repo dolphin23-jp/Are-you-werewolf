@@ -134,6 +134,8 @@ export interface VoteRecordEntry {
 }
 
 export interface GameView {
+  mock_mode?: "history";
+  mock_seed?: number;
   session_id: string;
   phase: Phase;
   day: number;
@@ -185,6 +187,15 @@ export interface DebugPlayer extends PublicPlayer {
 }
 
 export interface DebugView {
+  mock_decisions?: {
+    day: number;
+    phase: string;
+    action: "vote" | "divine" | "guard" | "attack";
+    round: number;
+    actor: string;
+    target: string;
+    reason: string;
+  }[];
   session_id: string;
   phase: Phase;
   day: number;

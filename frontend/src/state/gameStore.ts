@@ -85,6 +85,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       playerNames: {},
       view: null,
       debug: null,
+      debugMode: false,
       connected: false,
       error: null,
       busy: false,

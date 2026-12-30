@@ -1,13 +1,80 @@
-import { ROLE_LABELS } from "../../api/types";
-import { downloadTranscript } from "../../api/client";
+import { ROLE_LABELS, type DebugView, type GameView } from "../../api/types";
+import { downloadTranscript, getDebugView } from "../../api/client";
 import { useGameStore } from "../../state/gameStore";
 import { useState } from "react";
+import "./pagesMode.css";
 
 const WINNER_LABELS: Record<string, string> = {
   village: "村人陣営の勝利",
   werewolf: "人狼陣営の勝利",
   fox: "妖狐陣営の勝利",
 };
+
+const ACTION_LABELS = { vote: "投票", divine: "占い", guard: "護衛", attack: "襲撃" };
+
+function DecisionReview({ view }: { view: GameView }) {
+  const [items, setItems] = useState<DebugView["mock_decisions"]>();
+  const [day, setDay] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const names = Object.fromEntries(view.players.map((p) => [p.player_id, p.name]));
+  const days = [...new Set(items?.map((item) => item.day))].sort((a, b) => a - b);
+
+  const toggle = async () => {
+    if (items) {
+      setOpen(!open);
+      return;
+    }
+    setFailed(false);
+    setLoading(true);
+    try {
+      const { mock_decisions = [] } = await getDebugView(view.session_id);
+      setItems(mock_decisions);
+      setDay(mock_decisions.at(-1)?.day ?? 0);
+      setOpen(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <section className="pages-review">
+      <p>
+        検証モック · シード値 <strong>{view.mock_seed}</strong>
+        <a href={`?mode=history&seed=${view.mock_seed}`}>同じ配役で試す</a>
+      </p>
+      <button className="btn" disabled={loading} aria-expanded={open} onClick={() => void toggle()}>
+        {loading ? "読み込み中…" : open ? "行動の理由を隠す" : "投票・夜の行動の理由を見る"}
+      </button>
+      {failed && <p role="alert">行動の記録を取得できませんでした。もう一度お試しください。</p>}
+      {open && (days.length ? (
+        <>
+          <label>
+            振り返る日
+            <select value={day} onChange={(event) => setDay(Number(event.target.value))}>
+              {days.map((d) => <option key={d} value={d}>{d === 0 ? "最初の夜" : `${d}日目`}</option>)}
+            </select>
+          </label>
+          <ul key={day} aria-label="AIの行動記録" tabIndex={0}>
+            {items?.filter((item) => item.day === day).map((item, i) => (
+              <li key={i}>
+                <strong>
+                  {ACTION_LABELS[item.action]}
+                  {item.action === "vote" && item.round > 1 && `（${item.round}回目）`}
+                </strong>
+                {names[item.actor] ?? item.actor} → {names[item.target] ?? item.target}
+                <p>{item.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : <p>この対戦には行動の記録がありません。</p>)}
+    </section>
+  );
+}
 
 export function GameOverScreen() {
   const view = useGameStore((s) => s.view);
@@ -47,6 +114,8 @@ export function GameOverScreen() {
     <div className="screen screen--game-over">
       <h1>{resultLabel}</h1>
       <p className="lead">{view.victory_reason}</p>
+
+      {view.phase === "game_over" && view.mock_mode === "history" && <DecisionReview view={view} />}
 
       <button className="btn" onClick={handleShowRoles}>
         {debugMode ? "役職一覧を隠す" : "全員の役職を見る"}

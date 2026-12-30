@@ -1,9 +1,16 @@
 import { useState } from "react";
 import { createGame, startGame } from "../../api/client";
 import { useGameStore } from "../../state/gameStore";
+import "./pagesMode.css";
 
 export function WelcomeScreen() {
   const pages = import.meta.env.MODE === "pages";
+  const [mode, setMode] = useState<"standard" | "history">(() =>
+    pages && new URLSearchParams(window.location.search).get("mode") === "history" ? "history" : "standard",
+  );
+  const [seed, setSeed] = useState(() =>
+    mode === "history" ? new URLSearchParams(window.location.search).get("seed") ?? "" : "",
+  );
   const [name, setName] = useState("あなた");
   const [loading, setLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -11,10 +18,18 @@ export function WelcomeScreen() {
   const refreshView = useGameStore((s) => s.refreshView);
 
   const handleStart = async () => {
+    const seedText = mode === "history" ? seed.trim() : "";
+    if (seedText && (!/^\d+$/.test(seedText) || Number(seedText) > 2147483647)) {
+      setLocalError("シード値は0〜2147483647の整数で入力してください。");
+      return;
+    }
     setLoading(true);
     setLocalError(null);
     try {
-      const created = await createGame(name.trim() || "あなた");
+      const humanName = name.trim() || "あなた";
+      const created = pages
+        ? await createGame(humanName, seedText ? Number(seedText) : undefined, mode)
+        : await createGame(humanName);
       await startGame(created.session_id);
       setSession(created.session_id, created.human_player_id, created.player_names);
       await refreshView();
@@ -26,10 +41,41 @@ export function WelcomeScreen() {
   };
 
   return (
-    <div className="screen screen--welcome">
+    <div className={pages ? "screen screen--welcome pages-welcome" : "screen screen--welcome"}>
       <h1>Are you werewolf?</h1>
       <p className="lead">AI 16人と挑む、本格チャット人狼。</p>
-      {pages && <p className="lead">ブラウザ版 · ルールベースのAIと対戦<br />ページを閉じると対戦は終了します。</p>}
+      {pages && (
+        <section className="pages-mode">
+          <div className="pages-mode__switch" role="group" aria-label="対戦モード">
+            {(["standard", "history"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={mode === option}
+                disabled={loading}
+                onClick={() => { setMode(option); setLocalError(null); }}
+              >
+                {option === "standard" ? "通常対戦" : "検証モック"}
+              </button>
+            ))}
+          </div>
+          <p>{mode === "history"
+            ? "過去ログの発言例を使ってAIが議論します。対戦後は投票先や夜の行動を選んだ理由を確認できます。"
+            : "ルールに沿って行動する16人のAIと対戦します。"}</p>
+          {mode === "history" && (
+            <label className="field">
+              <span>シード値（任意）</span>
+              <input
+                inputMode="numeric"
+                placeholder="空欄はランダム、同じ値で同じ配役"
+                value={seed}
+                disabled={loading}
+                onChange={(event) => { setSeed(event.target.value); setLocalError(null); }}
+              />
+            </label>
+          )}
+        </section>
+      )}
       <label className="field">
         <span>あなたの名前</span>
         <input
@@ -39,10 +85,16 @@ export function WelcomeScreen() {
           placeholder="あなたの名前"
         />
       </label>
-      {localError && <p className="error-text">{localError}</p>}
+      {localError && <p role="alert" className="error-text">{localError}</p>}
       <button className="btn btn--primary" disabled={loading} onClick={() => void handleStart()}>
         {loading ? (pages ? "ゲームを読み込み中…" : "準備中...") : "ゲームを始める"}
       </button>
+      {pages && (
+        <p className="pages-mode__notice">
+          どちらも無料で、外部APIや生成AIは使いません。<br />
+          ページを閉じると対戦は終了します。
+        </p>
+      )}
     </div>
   );
 }
