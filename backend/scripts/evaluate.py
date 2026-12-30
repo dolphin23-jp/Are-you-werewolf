@@ -42,6 +42,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -94,7 +95,7 @@ from app.eval.transcript_render import team_label  # noqa: E402
 HUMAN_ID = "p0"
 MAX_LOOPS = 200
 
-PROVIDERS = ("mock", "scenario", "luna", "anthropic")
+PROVIDERS = ("mock", "scenario", "luna", "anthropic", "openai")
 _OFFLINE_PROVIDERS = frozenset({"mock", "scenario"})
 
 # Exit status when the spending cap stopped the run. Distinct from argparse's
@@ -162,6 +163,8 @@ def model_label(provider: object | None, settings: Settings) -> str:
     if isinstance(model, str) and model:
         return model
     name = settings.werewolf_llm_provider
+    if name == "openai":
+        return settings.werewolf_openai_model
     if name == "anthropic":
         return settings.werewolf_anthropic_model
     if name == "luna":
@@ -460,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="推定費用の上限(USD)。対戦と判定の全呼び出しで共有し、超えそうなら送らずに"
-        "止めて終了コード3。anthropic では必須",
+        "止めて終了コード3。anthropic / openai では必須",
     )
     parser.add_argument("--price-in", type=float, default=0.0, help="入力100万トークンあたり単価")
     parser.add_argument("--price-out", type=float, default=0.0, help="出力100万トークンあたり単価")
@@ -477,6 +480,13 @@ def resolve_settings(args: argparse.Namespace, parser: argparse.ArgumentParser) 
         parser.error("--max-cost は0より大きいUSDの金額にしてください。")
     # Resolved, not just the flag: WEREWOLF_LLM_PROVIDER=anthropic in the
     # environment spends exactly as much as --provider anthropic does.
+    if provider == "openai":
+        if settings.werewolf_openai_model != "standard":
+            parser.error("OpenAI 評価は WEREWOLF_OPENAI_MODEL=standard を指定してください。")
+        if not settings.openai_api_key:
+            parser.error("OPENAI_API_KEY が未設定です。")
+        if args.max_cost is None or not math.isfinite(args.max_cost):
+            parser.error("openai で評価するときは有限の --max-cost (USD) が必須です。")
     if provider == "anthropic" and args.max_cost is None:
         parser.error(
             "anthropic で評価するときは --max-cost(USD)が必須です。"
@@ -568,6 +578,16 @@ async def main(argv: Sequence[str] | None = None) -> int:
             seed, settings, MetricsCollector(), emit=_print_line, out_dir=args.out, budget=budget
         )
         runs.append(run)
+        if provider_name == "openai":
+            for model in sorted({r.requested_model or "unknown" for r in run.metrics.records}):
+                records = [
+                    r for r in run.metrics.records if (r.requested_model or "unknown") == model
+                ]
+                print(
+                    f"REQUESTED {model} n={len(records)} "
+                    f"seconds={sum(r.latency_seconds for r in records):.3f} "
+                    f"usd={sum(r.estimated_cost or 0 for r in records):.6f}"
+                )
         write_transcript_files(run.transcript, args.out, seed, partial=not run.finished)
         write_call_log(
             run.call_log, list(run.metrics.records), run.transcript.names, args.out, seed

@@ -20,9 +20,9 @@ on:
   workflow_dispatch:
     inputs:
       provider:
-        description: "プロバイダ(anthropic = Claude / luna = 休眠中の gpt-6-luna)"
+        description: "プロバイダ(openai = 標準モード / anthropic = Claude / luna = 休眠中の gpt-6-luna)"
         type: choice
-        options: ["anthropic", "luna"]
+        options: ["anthropic", "luna", "openai"]
         default: "anthropic"
       seeds:
         description: "シード(カンマ区切り。例: 1,2,3。1シード=1ジョブ=1試合。同じ値なら配役・人格が再現される)"
@@ -128,6 +128,8 @@ jobs:
         env:
           PROVIDER: ${{ inputs.provider }}
           WEREWOLF_LLM_PROVIDER: ${{ inputs.provider }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          WEREWOLF_OPENAI_MODEL: standard
           WEREWOLF_ANTHROPIC_API_KEY: ${{ inputs.provider == 'anthropic' && secrets.WEREWOLF_ANTHROPIC_API_KEY || '' }}
           WEREWOLF_ANTHROPIC_MODEL: ${{ inputs.model || vars.WEREWOLF_ANTHROPIC_MODEL || 'claude-sonnet-5-5' }}
           WEREWOLF_ANTHROPIC_FALLBACKS: ${{ vars.WEREWOLF_ANTHROPIC_FALLBACKS || 'default' }}
@@ -142,7 +144,12 @@ jobs:
           LUNA_API_KEY: ${{ inputs.provider == 'luna' && secrets.LUNA_API_KEY || '' }}
           LUNA_BASE_URL: ${{ inputs.provider == 'luna' && secrets.LUNA_BASE_URL || '' }}
           LUNA_MODEL: ${{ inputs.model || vars.LUNA_MODEL || 'gpt-6-luna' }}
-        run: python scripts/check_llm.py --provider "$PROVIDER"
+        run: |
+          if [ "$PROVIDER" = openai ]; then
+            python -c 'from app.config import Settings; from app.ai.provider.factory import build_llm_provider; build_llm_provider(Settings())'
+          else
+            python scripts/check_llm.py --provider "$PROVIDER"
+          fi
 
   evaluate:
     needs: [plan, preflight]
@@ -178,6 +185,8 @@ jobs:
           LUNA_PRICE_OUT: ${{ vars.LUNA_PRICE_OUT }}
           WEREWOLF_LLM_PROVIDER: ${{ inputs.provider }}
           WEREWOLF_REASONING_ENGINE: ${{ inputs.reasoning_engine }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          WEREWOLF_OPENAI_MODEL: standard
           WEREWOLF_ANTHROPIC_API_KEY: ${{ inputs.provider == 'anthropic' && secrets.WEREWOLF_ANTHROPIC_API_KEY || '' }}
           WEREWOLF_ANTHROPIC_MODEL: ${{ inputs.model || vars.WEREWOLF_ANTHROPIC_MODEL || 'claude-sonnet-5-5' }}
           WEREWOLF_ANTHROPIC_FALLBACKS: ${{ vars.WEREWOLF_ANTHROPIC_FALLBACKS || 'default' }}
@@ -192,7 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           args=(--games 1 --seed "$SEED" --provider "$PROVIDER" --out eval-out)
-          if [ "$PROVIDER" = "anthropic" ]; then
+          if [ "$PROVIDER" = "anthropic" ] || [ "$PROVIDER" = "openai" ]; then
             # Priced by the provider's own table; the cap is enforced before
             # each request is sent.
             args+=(--max-cost "$MAX_COST")

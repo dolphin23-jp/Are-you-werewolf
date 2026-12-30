@@ -26,6 +26,7 @@ from collections.abc import Sequence
 
 from app.ai.call_context import calling_as
 from app.ai.context import BRIEF_DISCUSSION_OUTPUT_INSTRUCTION
+from app.ai.conversation import ReactionLine
 from app.ai.personalities import Personality, discussion_length_range
 from app.ai.provider.base import LLMProvider, Message, SchemaT
 from app.ai.provider.budget import BudgetExceeded
@@ -115,6 +116,15 @@ class AIPlayerAgent:
         # empty and its target unset because nobody asked, not because the seat
         # dropped them, and the caller must not store either over the real ones.
         self.last_discussion_was_brief = False
+
+    async def react(self, system: str, public: str) -> str:
+        with calling_as(task="reaction"):
+            line = await self._generate_with_retry(
+                system, [Message(role="user", content=public)], ReactionLine, max_tokens=160
+            )
+        if not line or len(line.public_message.strip()) > 40:
+            return ""
+        return self._clean(line.public_message.strip(), 40)
 
     async def generate_discussion(
         self, system: str, messages: list[Message]

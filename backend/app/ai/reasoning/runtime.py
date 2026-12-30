@@ -185,6 +185,7 @@ class ReasoningRuntime:
         self.observations = ObservationSet.from_state(state)
         self.correction_log: list[CorrectionOutcome] = []
         self._board_version = ""
+        self._public_turns: tuple[tuple[str, str], ...] = ()
         # Measurement, not behaviour. The roadmap's targets are claims about
         # this layer, and a claim you cannot measure is a hope.
         self.human_messages_considered = 0
@@ -219,8 +220,22 @@ class ReasoningRuntime:
         deaths, claims, verdicts and votes, so a no-op refresh really is one.
         """
         observations = ObservationSet.from_state(state)
+        from app.engine.state import ChatChannel
+
+        turns = tuple(
+            (m.author_id, m.content)
+            for m in state.chat_log
+            if m.channel == ChatChannel.PUBLIC and m.day == state.day
+        )
         if observations.board_version == self._board_version:
+            if turns != self._public_turns:
+                ledger = PublicFactLedger(state)
+                for seat in self.seats.values():
+                    if seat.belief.link_context:
+                        seat.belief.recompute(ledger, board=state, solver=seat.solver)
+                self._public_turns = turns
             return
+        self._public_turns = turns
         self.observations = observations
         ledger = PublicFactLedger(state)
         bluffs = self._bluffed_roles(ledger, observations)
@@ -237,11 +252,13 @@ class ReasoningRuntime:
             seat.last_target = seat.belief.state.current_execution_target
             seat.solver = build_solver(observations, seat.perspective, cache=self._cache)
             seat.belief.observe(
-                ledger, seat.solver, observations, public_certainties=public_certainties
+                ledger,
+                seat.solver,
+                observations,
+                public_certainties=public_certainties,
+                board=state,
             )
-            claimed = (claimed_roles or {}).get(seat.player_id) or bluffs.get(
-                seat.player_id
-            )
+            claimed = (claimed_roles or {}).get(seat.player_id) or bluffs.get(seat.player_id)
             if claimed is not None or seat.deception is not None:
                 seat.deception = refresh_story(
                     deception_state_for(
@@ -326,6 +343,9 @@ class ReasoningRuntime:
             key=lambda pid: (-self._vote_utility(seat, pid), tiebreak(salt, pid), pid),
         )
         target = scored[0]
+        incumbent = seat.belief.state.current_execution_target
+        if seat.belief.link_context and incumbent in eligible and seat.deception is None:
+            target = incumbent
         return target, self._vote_reason(seat, target)
 
     def _vote_utility(self, seat: SeatReasoning, target_id: str) -> float:
@@ -340,7 +360,45 @@ class ReasoningRuntime:
             score -= seat.deception.betrayal_cost(target_id)
         return score
 
+    def ballot_note(self, state: GameState, player_id: str) -> str:
+        """Give the model the same private hypothesis as the deterministic ballot."""
+        seat = self.seats[player_id]
+        target = seat.belief.state.current_execution_target
+        if not seat.belief.link_context or target not in state.votable_ids(player_id):
+            return ""
+        assert target is not None
+        name = state.players[target].name
+        stated = self.stated_target(player_id, state.day)
+        change = (
+            "前の主張から変えるなら、崩れた前提を公開情報で説明。"
+            if stated and stated != target else ""
+        )
+        reason = ""
+        for link in seat.belief.links.get(target, []):
+            if link.delta <= 0:
+                continue
+            source = state.players[link.source].name
+            if link.kind == "cover":
+                reason = f"{source}が狼なら白先の{name}を囲った可能性。"
+                break
+            if link.kind == "bus":
+                reason = f"{link.day}日目の{name}から{source}への票は身内票も検討。"
+                break
+            if link.kind == "proposal":
+                reason = "公開の吊り提案も加味。指定だけで狼とは決めない。"
+        change += seat.belief.review_note
+        if not reason and not change:
+            return ""
+        return f"【非公開の投票案】{name}。{reason}{change}確定扱いせず反証と比較。"
+
     def _vote_reason(self, seat: SeatReasoning, target_id: str) -> str:
+        for link in seat.belief.links.get(target_id, []):
+            if link.delta > 0 and link.kind == "cover":
+                return f"{link.source}の白先{target_id}を囲い候補として見直す。"
+            if link.delta > 0 and link.kind == "bus":
+                return f"{link.day}日目の{target_id}から{link.source}への票は身内票もある。"
+            if link.delta > 0 and link.kind == "proposal":
+                return f"{target_id}への公開の吊り提案を加味した。"
         reasons = seat.belief.state.reasons_for(target_id)
         if not reasons:
             return f"{target_id}が現時点で最も情報が少なく、他に有力な根拠がない。"

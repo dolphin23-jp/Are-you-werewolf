@@ -1,4 +1,4 @@
-"""OpenAI-compatible client for the gpt-*-luna models (default: see `Settings`).
+"""Shared Chat Completions client for OpenAI and Luna (default: see `Settings`).
 
 "OpenAI-compatible" is a weaker promise than it sounds: the first real
 call to gpt-5.6-luna was rejected outright for sending `max_tokens`
@@ -93,13 +93,17 @@ class LunaOpenAIProvider:
         max_retries: int = DEFAULT_MAX_HTTP_RETRIES,
         metrics: MetricsCollector | None = None,
         reasoning_effort: str = "",
+        client: AsyncOpenAI | None = None,
+        rates: tuple[float, float] | None = None,
     ) -> None:
         # SDK retries are disabled: doing them here makes every actual request
         # countable and prevents a hidden second retry layer.
-        self._client = AsyncOpenAI(
+        self._rates = rates
+        self._client = client or AsyncOpenAI(
             api_key=api_key, base_url=base_url, timeout=timeout_seconds, max_retries=0
         )
         self._model = model
+        self._official_openai = base_url == "https://api.openai.com/v1"
         self._max_retries = max_retries
         # Sent as `reasoning_effort` only when non-empty; see `Settings`.
         self._reasoning_effort = reasoning_effort.strip().lower()
@@ -107,7 +111,7 @@ class LunaOpenAIProvider:
         self._metrics = metrics
         # Learned from the endpoint's own rejections on the first call, then
         # reused for the rest of the process.
-        self._dialect = EndpointDialect()
+        self._dialect = EndpointDialect(send_temperature=rates is None)
         self._request_budget: EvaluationBudget | None = None
         # None until the endpoint has told us. False is sticky and only set on
         # an outright rejection of the json_schema contract, never on a call
@@ -262,6 +266,14 @@ class LunaOpenAIProvider:
         self._metrics.record(
             CallRecord(
                 schema=response_schema.__name__,
+                requested_model=self._model,
+                effort=self._reasoning_effort or None,
+                estimated_cost=(
+                    (prompt_tokens * self._rates[0] + completion_tokens * self._rates[1])
+                    / 1_000_000
+                    if self._rates and prompt_tokens
+                    else None
+                ),
                 path=path,
                 latency_seconds=elapsed,
                 attempt=attempt,
@@ -275,6 +287,44 @@ class LunaOpenAIProvider:
                 reasoning_tokens=reasoning_tokens or None,
             )
         )
+
+    async def _send(self, kwargs: dict[str, Any], max_tokens: int) -> Any:
+        budget = self._request_budget
+        if (
+            budget is None
+            or budget.max_estimated_cost is None
+            or (self._rates is None and not budget.pricing_supplied)
+        ):
+            if budget is not None:
+                budget.claim_request()
+            return await self._client.chat.completions.create(**kwargs)
+
+        # Reserve before concurrent votes. UTF-8 bytes conservatively estimate
+        # text tokens, including the structured output schema and message framing.
+        import json
+
+        input_price, output_price = self._rates or (
+            budget.input_price_per_million or 0,
+            budget.output_price_per_million or 0,
+        )
+        input_rate = input_price / 1_000_000
+        output_rate = output_price / 1_000_000
+        reserved = (len(json.dumps(kwargs)) + 512) * input_rate + max_tokens * output_rate
+        budget.reserve(reserved)
+        cost = reserved
+        try:
+            response = await self._client.chat.completions.create(**kwargs)
+            prompt, completion = _usage(response)
+            if prompt:
+                cost = prompt * input_rate + completion * output_rate
+            return response
+        except RateLimitError:
+            # A rejected request never generated billable tokens.
+            cost = 0.0
+            raise
+        finally:
+            # Keep the estimate on timeouts or missing usage.
+            budget.settle(reserved, cost)
 
     async def _create(
         self,
@@ -303,16 +353,24 @@ class LunaOpenAIProvider:
                 reasoning_effort=self._reasoning_effort,
             )
             try:
-                if self._request_budget is not None:
-                    self._request_budget.claim_request()
                 requests += 1
-                return await self._client.chat.completions.create(**kwargs), requests
+                return await self._send(kwargs, max_tokens), requests
             except BudgetExceeded:
                 # A spent cap is a stop, not a failed request: wrapping it
                 # like one made a capped session carry on with fallback lines
                 # and never raise the budget-exhausted notice.
                 raise
             except Exception as exc:
+                if (
+                    self._official_openai
+                    and isinstance(exc, RateLimitError)
+                    and (
+                        getattr(exc, "code", None)
+                        in {"insufficient_quota", "billing_hard_limit_reached"}
+                        or "no credits remaining" in str(exc).lower()
+                    )
+                ):
+                    raise BudgetExceeded("OpenAI API credits exhausted (HTTP 429)") from exc
                 last_error = exc
                 adapted = self._dialect.adapt(exc)
                 if not adapted and not _is_retryable(exc):
@@ -327,11 +385,17 @@ class LunaOpenAIProvider:
         max_tokens: int,
         temperature: float,
     ) -> _Attempt:
+        if self._official_openai:
+            from openai import pydantic_function_tool
+
+            schema = pydantic_function_tool(response_schema)["function"]["parameters"]
+        else:
+            schema = response_schema.model_json_schema()
         response_format = {
             "type": "json_schema",
             "json_schema": {
                 "name": response_schema.__name__,
-                "schema": response_schema.model_json_schema(),
+                "schema": schema,
                 "strict": True,
             },
         }

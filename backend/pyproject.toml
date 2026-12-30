@@ -13,7 +13,7 @@ dependencies = [
     # `fallbacks` parameter, `transform_schema`), and a major bump should be a
     # deliberate migration rather than a surprise on the next install.
     "anthropic>=2.8,<3",
-    # The dormant luna provider (OpenAI-compatible); still selectable.
+    # OpenAI and Luna Chat Completions.
     "openai>=1.50.0",
     "websockets>=13.0",
     # Role deduction (app/ai/reasoning/solver). The 17-player composition with

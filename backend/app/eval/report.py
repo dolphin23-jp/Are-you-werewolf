@@ -41,6 +41,8 @@ _OFFLINE_PROVIDERS = frozenset({"MockProvider", "ScenarioProvider"})
 # layer records (`MetricsCollector.record_event`). Listed even when zero: a
 # missing row reads as "not measured", a zero row as "did not happen".
 EVENT_LABELS: dict[str, str] = {
+    "reaction_discarded": "議論で採用しなかった反応",
+    "unplanned_partner_black": "事前合意がなく却下した仲間への黒判定",
     "brief_fallback": "簡易契約(発言だけ)への降格",
     "vote_code_resolved": "コードが決めた投票",
     "night_code_resolved": "コードが決めた夜行動",

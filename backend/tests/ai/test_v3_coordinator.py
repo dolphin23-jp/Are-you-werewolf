@@ -295,3 +295,34 @@ def test_v2_still_overrules_the_model():
     assert runtime.stated_target("p1") == coded
     assert "現時点の第一処刑候補は" in _last_public(state, "p1")
     assert PublicFactLedger(state).mentioned_player_ids(_last_public(state, "p1"))
+
+
+def test_turn_metadata_reaches_provider_and_resets(monkeypatch):
+    from app.ai.call_context import current_call_context
+
+    controller, state, _, coordinator, provider, speaker, _, rogue = _setup()
+    seen = []
+    generate = provider.generate_structured
+
+    async def capture(**kwargs):
+        seen.append(current_call_context().task)
+        return await generate(**kwargs)
+
+    monkeypatch.setattr(provider, "generate_structured", capture)
+
+    async def play():
+        for stage in ("initial_view", "question_answer", "grey_view"):
+            await coordinator._compose_turn(controller, state, speaker, stage)
+        survivors = [speaker, rogue] + [
+            pid for pid in state.alive_ids() if pid not in (speaker, rogue)
+        ][:2]
+        for pid in state.alive_ids():
+            if pid not in survivors:
+                state.players[pid].alive = False
+        await coordinator._compose_turn(controller, state, speaker, "initial_view")
+        state.phase = Phase.VOTING
+        await coordinator._cast_vote(controller, state, speaker)
+        assert current_call_context().task is None
+
+    asyncio.run(play())
+    assert seen == ["speech", "answer", "analysis", "endgame", "endgame"]

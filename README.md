@@ -1,7 +1,7 @@
 # Are you werewolf?
 
 AI 16人と挑む、本格チャット人狼ゲーム。人間1人 + 生成AI16人の17人人狼を、
-Anthropic API 経由の **Claude**(既定は Claude Sonnet 5.5。Claude Opus 5.5 も選べます)で動かします。
+OpenAI API 経由の **標準モード（Luna・Terra・Sol）**で動かします。
 
 過去の実装(Claude Haiku ベース)の設計思想 —
 エンジン/AI分離、5層プロンプト構成、人格システム、人狼陣営の欺瞞パターン
@@ -44,54 +44,45 @@ are-you-werewolf/
 4. 下部の **ポート** タブに出る **8000番** のURLを開くと遊べます
 
 APIキーを設定しなくても、**モックAI相手にそのまま遊べます**(通信費ゼロ)。
-実際の Claude を使う場合は次項へ。
+OpenAI API を使う場合は次項へ。
 
 ## APIキーの入力手順(GitHub の設定画面)
 
 > **このリポジトリは公開(public)です。APIキーはリポジトリのファイルには絶対に書きません。**
 > GitHub の Secrets 画面に入力すると、Codespace に環境変数として渡されます。
 
-**最初に費用の上限を決めておくことを勧めます。** Anthropic Console でこのゲーム専用の
-ワークスペースを作り、月の利用上限(spend limit)を設定してから、そのワークスペースで
-APIキーを発行します。キーが漏れても、使われる額はその上限までです。
+GitHub の [Codespaces secrets](https://github.com/settings/codespaces) で、このリポジトリだけに次の3つを登録します。
 
-1. GitHub の **Settings**(自分のアカウント設定)→ **Codespaces** →
-   **Codespaces secrets** → **New secret** を開く
-2. 次の3つを登録し、いずれも Repository access で**このリポジトリだけ**を許可する
+| 名前 | 値 |
+| --- | --- |
+| `WEREWOLF_LLM_PROVIDER` | `openai` |
+| `OPENAI_API_KEY` | [OpenAI で発行したキー](https://platform.openai.com/api-keys) |
+| `WEREWOLF_ACCESS_PASSWORD` | 長いランダムなパスワード |
 
-   | Name | Value |
-   |---|---|
-   | `WEREWOLF_LLM_PROVIDER` | `anthropic` |
-   | `WEREWOLF_ANTHROPIC_API_KEY` | Anthropic Console で発行した実際のキー |
-   | `WEREWOLF_ACCESS_PASSWORD` | 長いランダムなパスワード(画面を開くときに使う) |
+Claude から移行する場合はプロバイダを変更し、OpenAI のキーを追加します。既存のパスワードは引き続き使えます。
+Codespace を停止して再起動し、`/api/health` の `llm_provider` が `openai` になっていることを確認します。
+ログイン名は `werewolf` です。ローカルでは `backend/.env.example` を `backend/.env` にコピーして同じ値を設定できます。
 
-   必要なら次も登録できます(どちらも省略可)。
+### OpenAI 標準モード
 
-   | Name | 既定値 | 意味 |
-   |---|---|---|
-   | `WEREWOLF_ANTHROPIC_MODEL` | `claude-sonnet-5-5` | 使うモデル(Opus にするなら `claude-opus-5-5`) |
-   | `WEREWOLF_SESSION_MAX_COST_USD` | `30` | 1セッションあたりの推定API費用の上限(USD)。超えるとそのセッションではそれ以上APIを呼びません |
+`WEREWOLF_LLM_PROVIDER=openai` で、`WEREWOLF_OPENAI_MODEL` が未設定なら標準モードになります。
+以前の設定にモデル名が残っている場合は `WEREWOLF_OPENAI_MODEL=standard` に変更してください。
+再起動後、`/api/health` の `llm_model` が `standard` になります。3モデルを利用できるプロジェクトのキーが必要です。
 
-   `WEREWOLF_LLM_PROVIDER` はモデル名ではなくプロバイダ種別です。値には
-   `anthropic` だけを入力します(モデルは `WEREWOLF_ANTHROPIC_MODEL` で指定します)。
-   誤って `claude-opus-5-5` のようなモデル名を入れた場合は、`WEREWOLF_ANTHROPIC_MODEL`
-   が未設定ならそのモデルで動き、別のモデル名が設定されていれば起動時にエラーで止まります。
-   キーの名前は `ANTHROPIC_API_KEY` ではなく **`WEREWOLF_ANTHROPIC_API_KEY`** です。
-   ほかのツール向けの `ANTHROPIC_*` を誤って使わないよう、このアプリは
-   `WEREWOLF_ANTHROPIC_*` だけを読みます。
+| 場面 | モデル | 推論量 |
+| --- | --- | --- |
+| 通常発言・短い反応 | GPT-6 Luna | none |
+| 指名質問への回答 | GPT-6 Luna | low |
+| グレー考察・結果報告・反論・議論の要約・投票・夜行動 | GPT-6.1 Terra | low |
+| 人狼・共有者の作戦会議 | GPT-6.1 Terra | medium |
+| 生存4人以下の議論・投票 | GPT-6.2 Sol | medium |
 
-3. **Codespace を再起動**(または作り直す)と反映されます
-4. 反映確認は `/api/health` を開き、`"llm_provider": "anthropic"` になっていればOK
-   (`"llm_model"` が要求するモデルです)
+終盤の判定を優先します。配役を漏らさないよう、生存者数だけを使います。
+考察と発言は同じリクエストで生成します。ゲーム全体で同時実行数は最大6件で、全モデルの費用を合算します。
+モデルごとの使用比率は展開によって変わります。
 
-`anthropic` では **`WEREWOLF_ACCESS_PASSWORD` が必須**です。空のままだとサーバーは
-起動しません(誰でも課金の試合を作れる状態で動かさないため)。ブラウザの認証画面では、
-ユーザー名 `werewolf` と、設定したパスワードを入力します。自分のパソコンだけで動かす
-場合に限り、`WEREWOLF_ALLOW_OPEN_ACCESS=true` でこの確認を外せます(Codespaces や
-公開デプロイでは使わないでください)。
-
-キーを入れずに `WEREWOLF_LLM_PROVIDER=anthropic` だけ設定した場合は、
-誤って課金APIを叩く前に起動時の警告とエラーで止まります。
+API は従量課金です。`WEREWOLF_SESSION_MAX_COST_USD` は1ゲームの概算上限で、キャッシュ割引を含めず、通信失敗時も見積額を計上します。
+従来の Claude も `WEREWOLF_LLM_PROVIDER=anthropic` と `WEREWOLF_ANTHROPIC_API_KEY` で選択できます。
 
 ### 別の選択肢: luna(gpt-6-luna、休眠中)
 
@@ -152,7 +143,7 @@ git status --porcelain backend/.env
   自分と同じオリジンにリクエストするだけで、キーを一切知りません。
 - **`VITE_` 接頭辞の変数にキーを書かないでください。** Viteは `VITE_*` を
   ブラウザ向けバンドルに埋め込むため、書くと全訪問者にキーが露出します。
-  LLMのキーは常にバックエンド側(`WEREWOLF_ANTHROPIC_API_KEY`、luna なら `LUNA_API_KEY`)に
+  LLMのキーは常にバックエンド側(`OPENAI_API_KEY`、Claude なら `WEREWOLF_ANTHROPIC_API_KEY`、luna なら `LUNA_API_KEY`)に
   置いてください。
 - CI(`.github/workflows/ci.yml`)はモックだけで動き、キーを一切使いません。キーを使うのは
   手動実行だけの評価ワークフローで、GitHub の Actions secrets から渡します。
@@ -183,18 +174,17 @@ Codespaceを毎回起動せず、スマートフォンなどから同じURLで�
 次のSecretを設定してください。
 
 ```text
-WEREWOLF_LLM_PROVIDER=anthropic
-WEREWOLF_ANTHROPIC_API_KEY=<実際のキー>
-WEREWOLF_ANTHROPIC_MODEL=claude-sonnet-5-5
+WEREWOLF_LLM_PROVIDER=openai
+OPENAI_API_KEY=<実際のキー>
+WEREWOLF_OPENAI_MODEL=standard
 WEREWOLF_ACCESS_PASSWORD=<長いランダムなパスワード>
 WEREWOLF_SESSION_MAX_COST_USD=30
 ```
 
 公開URLを第三者に使われるとAPI費用が発生するため、`WEREWOLF_ACCESS_PASSWORD`は
-必ず設定してください(`anthropic` では、未設定だとサーバーが起動しません)。ブラウザの
+必ず設定してください(課金対象のプロバイダでは、未設定だとサーバーが起動しません)。ブラウザの
 認証画面ではユーザー名`werewolf`と、設定したパスワードを入力します。`/api/health`だけは
-ホスティングの死活監視用に認証不要です。Anthropic Console 側の月の利用上限もあわせて
-設定してください。
+ホスティングの死活監視用に認証不要です。OpenAI 側の利用額も確認してください。
 
 ```bash
 docker build -t are-you-werewolf .

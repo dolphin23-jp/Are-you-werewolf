@@ -25,8 +25,12 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
+from app.ai import pack, progression, situation, village
+from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
+from app.ai.conversation import Conversation, Cue, acceptable, ordinary_length, prompt
+from app.ai.conviction import Conviction
 from app.ai.deception import FakeClaimGuard, assign_madman_strategy, assign_wolf_deception
 from app.ai.personalities import (
     assign_personalities,
@@ -68,6 +72,7 @@ from app.ai.schemas import (
     VoteOutput,
 )
 from app.ai.schemas import PublicResultClaim as SchemaPublicResultClaim
+from app.ai.table_read import review
 from app.engine.game import GameError
 from app.engine.phases import Phase
 from app.engine.roles import ROLE_DEFINITIONS, RoleName
@@ -554,6 +559,7 @@ class _RoundBook:
     """
 
     round_state: DiscussionRoundState
+    conversation: Conversation | None = None
     # Blacks and standing COs when the pressured candidates were last ranked.
     # A new one changes who the table is about to hang, so the ranking is redone.
     accusation_signature: tuple[tuple[str, ...], tuple[str, ...]] | None = None
@@ -632,6 +638,7 @@ class AICoordinator:
         self._segment_size = max(1, discussion_segment_size)
         self._pacing_scale = max(0.0, pacing_scale)
         self._seed = seed
+        self._conviction = Conviction(seed)
         self._rng = random.Random(seed)
         self._round_book: _RoundBook | None = None
         self._pending_questions = state.pending_questions
@@ -651,6 +658,11 @@ class AICoordinator:
         # line code wrote). The closing turns read their candidate from it: a
         # plan-note hang target the line never names is not a designation.
         self._last_model_text = ""
+        self._conversational = (
+            model_decides
+            and reasoning is not None
+            and getattr(_unwrap_provider(provider), "model", None) == "standard"
+        )
         self._freemason_public_plan: tuple[str, str, bool] | None = None
         self._freemason_death_announced: set[str] = set()
         freemasons = [
@@ -661,7 +673,8 @@ class AICoordinator:
         if len(freemasons) == 2:
             plan_rng = random.Random(f"{seed}:freemason-public-plan")
             leader, partner = plan_rng.sample(freemasons, 2)
-            self._freemason_public_plan = (leader, partner, plan_rng.random() < 0.5)
+            rate = village.FULL_REVEAL if self._conversational else 0.5
+            self._freemason_public_plan = (leader, partner, plan_rng.random() < rate)
         self._metrics = getattr(provider, "_metrics", None)
         # Present in v2 and v3. In v2 votes, night actions and the speaking
         # order are decided in code and the model is asked for wording alone.
@@ -671,9 +684,7 @@ class AICoordinator:
         # night are the model's call, made from a board memo instead of a
         # brief. `model_decides` without a runtime is just legacy.
         self.model_decides = bool(model_decides and reasoning is not None)
-        self._engine = (
-            "v3" if self.model_decides else ("v2" if reasoning is not None else "legacy")
-        )
+        self._engine = "v3" if self.model_decides else ("v2" if reasoning is not None else "legacy")
         # Every state-consistency repair and every say-one-thing-vote-another
         # discrepancy lands here, so a game can be audited after the fact
         # without the AI layer having to be re-run.
@@ -683,8 +694,19 @@ class AICoordinator:
 
         wolf_ids = [p.player_id for p in state.players_by_role(RoleName.WEREWOLF)]
         madman = state.players_by_role(RoleName.MADMAN)
-        wolf_deception = assign_wolf_deception(wolf_ids, seed=seed)
-        madman_strategy_name, madman_fake_role = assign_madman_strategy(seed=seed)
+        fox_cover = None
+        if self._conversational:
+            wolf_deception = pack.deal([p for p in wolf_ids if p in self._ai_player_ids], seed)
+            madman_fake_role = pack.cover(seed, RoleName.MADMAN)
+            madman_strategy_name = f"fake_{madman_fake_role.value}" if madman_fake_role else "lurk"
+            fox_cover = pack.cover(seed, RoleName.FOX)
+        else:
+            wolf_deception = assign_wolf_deception(wolf_ids, seed=seed)
+            madman_strategy_name, madman_fake_role = assign_madman_strategy(seed=seed)
+        self._fox_plans = {
+            p.player_id: fox_cover for p in state.players_by_role(RoleName.FOX)
+            if fox_cover is not None and p.player_id in self._ai_player_ids
+        }
         fake_claim_guard = FakeClaimGuard(wolf_team_ids=set(wolf_ids))
         self._wolf_deception = wolf_deception
         self._madman_fake_role_by_player = {
@@ -692,7 +714,11 @@ class AICoordinator:
         }
         if reasoning is not None:
             reasoning.planned_claims.update(
-                {**wolf_deception.fake_role_by_player, **self._madman_fake_role_by_player}
+                {
+                    **wolf_deception.fake_role_by_player,
+                    **self._madman_fake_role_by_player,
+                    **self._fox_plans,
+                }
             )
 
         self._day_summaries = DaySummaryManager()
@@ -702,6 +728,8 @@ class AICoordinator:
             wolf_deception=wolf_deception,
             madman_fake_role=madman_fake_role if madman else None,
             fake_claim_guard=fake_claim_guard,
+            standard=self._conversational,
+            fox_cover=fox_cover,
             observer_player_ids=self._observer_player_ids,
             engine=self._engine,
             skills=(
@@ -747,6 +775,7 @@ class AICoordinator:
                     "wolf_pattern": wolf_deception.pattern_name,
                     "wolf_pattern_label": wolf_deception.pattern_label,
                     "fake_role_by_player": {
+                        **{pid: role.value for pid, role in self._fox_plans.items()},
                         **{
                             pid: role.value
                             for pid, role in wolf_deception.fake_role_by_player.items()
@@ -786,7 +815,34 @@ class AICoordinator:
         """The seat's board memo under v3; None for the engines that do not use one."""
         if not self.model_decides or self.reasoning is None:
             return None
-        return self.reasoning.board_memo(state, player_id)
+        memo = self.reasoning.board_memo(state, player_id)
+        if self._conversational and state.phase in (Phase.DISCUSSION, Phase.VOTING, Phase.RUNOFF):
+            memo += "\n" + review(
+                state,
+                player_id,
+                self._personalities[player_id].name,
+                self.reasoning.stated_target(player_id),
+                self.reasoning.seats[player_id].solver,
+            )
+            seat = self.reasoning.seats[player_id]
+            if plan := progression.guidance(state, player_id, seat):
+                memo += "\n" + plan
+            if ballot := self.reasoning.ballot_note(state, player_id):
+                memo += "\n" + ballot
+            note = self._conviction.note(state, player_id, seat.traits, seat.solver)
+            if note:
+                memo += "\n" + note
+        if self._conversational:
+            seat = self.reasoning.seats[player_id]
+            if hint := situation.guidance(
+                state, player_id, seat.traits, seat.belief.state.source_trust
+            ):
+                memo += "\n" + hint
+            strategy = pack.tactics(state, player_id, self.reasoning.planned_claims.get(player_id))
+            strategy = strategy or village.guidance(state, player_id)
+            if strategy:
+                memo += "\n" + strategy
+        return memo
 
     def _required_lines(
         self, state: GameState, player_id: str, decision: DiscussionDecision
@@ -856,6 +912,8 @@ class AICoordinator:
             return f"fake_{self._wolf_deception.fake_role_by_player[player_id].value}"
         if player_id in self._wolf_deception.lurking_player_ids:
             return "lurker"
+        if player_id in self._fox_plans:
+            return f"fake_{self._fox_plans[player_id].value}"
         if player_id in self._madman_fake_role_by_player:
             return f"fake_{self._madman_fake_role_by_player[player_id].value}"
         return None
@@ -997,7 +1055,34 @@ class AICoordinator:
                     # settles from spinning on one that can no longer move.
                     round_state.complete = True
                     return
-                pid, stage = self._next_discussion_speaker(state, round_state)
+                book = self._book_for(round_state)
+                response = None
+                if book.conversation and not (
+                    round_state.summary_done
+                    or book.closed
+                    or book.grey_view_plan
+                    or round_state.stage == "immediate"
+                    or self._forced_partner_confirmations
+                ):
+                    response = await self._response(state, round_state, book.conversation)
+                if state.phase != Phase.DISCUSSION or state.day != round_state.day:
+                    return
+                if response is None:
+                    pid, stage = self._next_discussion_speaker(state, round_state)
+                    if stage == "free_exchange" and book.conversation:
+                        response = await self._response(
+                            state, round_state, book.conversation, fill=True
+                        )
+                        if state.phase != Phase.DISCUSSION or state.day != round_state.day:
+                            return
+                        if response is None:
+                            pid, stage = self._next_discussion_speaker(
+                                state, round_state, closing=True
+                            )
+                if response is not None:
+                    cue, line = response
+                    pid, stage = cue.seat, "free_exchange"
+                    self._grant_extra_turn(round_state)
                 if pid is None:
                     round_state.complete = True
                     break
@@ -1005,7 +1090,24 @@ class AICoordinator:
                     # Day 1's grey views are written together, from the table
                     # as the round began, before the first is posted.
                     await self._draft_grey_view_round(controller, state, round_state, pid)
-                output = await self._speak(controller, state, pid, stage)
+                if response is not None:
+                    turn = _ComposedTurn(
+                        output=DiscussionOutput(
+                            public_message=line, reply_to=cue.source.message_id
+                        ),
+                        decision=None,
+                        shown_questions=[],
+                        freemason_opening=None,
+                        freemason_must_hide=False,
+                        pending_relation=None,
+                        code_writes_line=False,
+                        brief_turn=True,
+                        owes_coded_line=False,
+                        epoch=(Phase.DISCUSSION, round_state.day),
+                    )
+                    output = await self._post_turn(controller, state, pid, stage, turn)
+                else:
+                    output = await self._speak(controller, state, pid, stage)
                 if output is None:
                     consecutive_failures += 1
                     # A failed turn still used its slot: the last morning duty
@@ -1168,6 +1270,7 @@ class AICoordinator:
         # bluffer whose story collapsed. Only the freemason leader used to be
         # here, so a planned seer counter-CO could simply never get a turn.
         planned_fake_roles = {
+            **self._fox_plans,
             **self._wolf_deception.fake_role_by_player,
             **self._madman_fake_role_by_player,
         }
@@ -1223,8 +1326,68 @@ class AICoordinator:
             max_total=max(len(alive) + self._max_discussion_followups, len(order) * 3),
         )
 
+    async def _response(
+        self, state: GameState, r: DiscussionRoundState, flow: Conversation, *, fill: bool = False
+    ) -> tuple[Cue, str] | None:
+        if self.reasoning is None:
+            return None
+        human = sum(
+            m.day == state.day
+            and m.channel.value == "public"
+            and state.players[m.author_id].is_human
+            for m in state.chat_log
+        )
+        if human != flow.human_version:
+            flow.ready.clear()
+            flow.human_version = human
+        # Handle directed questions through the full contract first.
+        if not fill and any(self._open_questions(p) for p in r.reply_queue):
+            return None
+        if not flow.ready:
+            size = len(r.outputs)
+            if not fill and (size < 5 or size - flow.last_wave < 4):
+                return None
+            eligible = [
+                pid
+                for pid in self._ai_player_ids
+                if self._may_schedule(state, pid)
+                and r.speech_counts.get(pid)
+                and not self._open_questions(pid)
+            ]
+            targets = {pid: self.reasoning.stated_target(pid, state.day) for pid in eligible}
+            cues = flow.select(state, r, self._personalities, eligible, targets)
+            if not cues:
+                return None
+            lines = await asyncio.gather(
+                *(
+                    self._agents[c.seat].react(*prompt(state, c, self._personalities[c.seat]))
+                    for c in cues
+                )
+            )
+            if state.phase != Phase.DISCUSSION or state.day != r.day:
+                return None
+            if human != sum(
+                m.day == state.day
+                and m.channel.value == "public"
+                and state.players[m.author_id].is_human
+                for m in state.chat_log
+            ):
+                return None
+            flow.ready.extend(zip(cues, lines, strict=True))
+        while flow.ready:
+            cue, line = flow.ready.pop(0)
+            if (
+                self._may_schedule(state, cue.seat)
+                and not self._open_questions(cue.seat)
+                and acceptable(line, state)
+                and r.outputs[-1][0] != cue.seat
+            ):
+                return cue, line
+            self._record_event("reaction_discarded")
+        return None
+
     def _next_discussion_speaker(
-        self, state: GameState, round_state: DiscussionRoundState
+        self, state: GameState, round_state: DiscussionRoundState, *, closing: bool = False
     ) -> tuple[str | None, str]:
         if self.reasoning is not None:
             reassessing = self.reasoning.take_reassessment_speakers()
@@ -1327,6 +1490,8 @@ class AICoordinator:
             unheard = self._take_unheard_seat(state, round_state, book)
             if unheard is not None:
                 return unheard, _OPEN_FLOOR_STAGE
+        if book.conversation and not closing:
+            return None, "free_exchange"
         # No seat is appointed to argue against the majority any more (the
         # "minority review" turn): when the talk piles onto one person, the
         # pushback should come from whoever at the table feels it, as it does
@@ -1451,6 +1616,8 @@ class AICoordinator:
         book = self._round_book
         if book is None or book.round_state is not round_state:
             book = _RoundBook(round_state=round_state)
+            if self._conversational:
+                book.conversation = Conversation(self._seed)
             self._round_book = book
         return book
 
@@ -2129,7 +2296,7 @@ class AICoordinator:
                     claim.target_id == player_id and claim.is_werewolf
                     for claim in state.public_result_claims
                 )
-                if leader_alive and not under_black:
+                if leader_alive and not under_black and not self._delayed_reveal(state, player_id):
                     output.timing = "hold"
                     output.intent = "normal"
                     output.public_claim_role = None
@@ -2253,7 +2420,7 @@ class AICoordinator:
                     state,
                     player_id,
                     stage,
-                    board_memo=self.reasoning.board_memo(state, player_id),
+                    board_memo=self._memo_for(state, player_id),
                     required_lines=self._required_lines(state, player_id, decision),
                 )
             else:
@@ -2278,7 +2445,35 @@ class AICoordinator:
             controller.set_typing(player_id, True)  # type: ignore[attr-defined]
             agent = self._agents[player_id]
             try:
-                output = await agent.generate_discussion(system, messages)
+                if len(state.alive_ids()) <= 4:
+                    task = "endgame"
+                elif shown_questions or stage in (_QUESTION_ANSWER_STAGE, _SUMMARY_ANSWER_STAGE):
+                    task = "answer"
+                elif (
+                    stage
+                    in (*_SUMMARY_STAGES, _GREY_VIEW_STAGE, _FINAL_DESIGNATION_STAGE, "immediate")
+                    or stage.startswith("rebuttal")
+                    or (
+                        self.reasoning is not None
+                        and self.reasoning.owes_morning_result(state, player_id)
+                    )
+                ):
+                    task = "analysis"
+                else:
+                    task = "speech"
+                if self._conversational:
+                    if task == "speech" and stage in ("initial_view", "open_floor"):
+                        task = "analysis"
+                    if stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate"):
+                        style = self._personalities[player_id]
+                        length = ordinary_length(state.day, len(state.alive_ids()), style)
+                        system += (
+                            f"\n{style.thinking_style}。plan_noteに自分が重く見た一件と考えを変える条件を残す。"
+                            f"公開文は一論点。説明を催促し合わず、自分の読みや変化を{length}字で。"
+                            "必要な結果や回答は省かない。"
+                        )
+                with calling_as(task=task):
+                    output = await agent.generate_discussion(system, messages)
             finally:
                 controller.set_typing(player_id, False)  # type: ignore[attr-defined]
             # The brief fallback asks for the sentence alone, so like a turn written
@@ -2450,13 +2645,6 @@ class AICoordinator:
             # Agreement with no new argument is a reaction, not an analysis. Cut at a
             # sentence boundary so the shortened line still reads as finished Japanese.
             output.public_message = truncate_at_sentence(output.public_message, _REACTION_MAX_CHARS)
-        if not notes_missing:
-            # A turn written in code, or answered through the brief contract,
-            # carries no notes. Storing its empty memo would wipe the last thing
-            # the model actually thought.
-            self._context.set_reasoning_memo(
-                player_id, output.reasoning_memo.model_dump(), day=state.day, stage=stage
-            )
         # The claims this turn publishes are decided before it is spoken, so the
         # message can be made to state them. Dropping a declared verdict because
         # the prose forgot to name its target is how a result silently vanishes.
@@ -2466,6 +2654,29 @@ class AICoordinator:
             speaker_id=player_id,
             names_only=self.model_decides,
         )
+        if self._conversational and state.players[player_id].role == RoleName.WEREWOLF:
+            for draft in drafts:
+                if (
+                    draft.event_type in self._NEW_RESULT_EVENTS
+                    and draft.result_is_werewolf and draft.target_id
+                    and draft.target_id in state.alive_ids()
+                    and state.players[draft.target_id].role == RoleName.WEREWOLF
+                    and not (
+                        draft.role == RoleName.SEER
+                        and self._deception_role(player_id) == "fake_seer"
+                        and draft.referenced_day in (None, state.day - 1)
+                        and pack.consent(state, player_id, state.day - 1) == draft.target_id
+                    )
+                ):
+                    self._record_event("unplanned_partner_black")
+                    return None
+        if not notes_missing:
+            # A turn written in code, or answered through the brief contract,
+            # carries no notes. Storing its empty memo would wipe the last thing
+            # the model actually thought.
+            self._context.set_reasoning_memo(
+                player_id, output.reasoning_memo.model_dump(), day=state.day, stage=stage
+            )
         # What the model itself wrote, measured before code puts the canonical
         # CO and result sentences in front of it: the stage cap and the register
         # are the model's to answer for, the prefix is not. A turn code wrote
@@ -2569,6 +2780,11 @@ class AICoordinator:
                 # because the seat dropped its earlier one; recording None would
                 # erase what it did say today.
                 self.reasoning.record_stated_target(player_id, displayed_target, state.day)
+                if (
+                    self._conversational and not notes_missing and not posted_by_code
+                    and stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate")
+                ):
+                    self._conviction.remember(player_id, state.day, displayed_target)
         required_ids: tuple[str, ...] = ()
         if self._recorder is not None and decision is not None and self.reasoning is not None:
             belief = self.reasoning.seats[player_id].belief
@@ -2811,6 +3027,21 @@ class AICoordinator:
                 preferred.append(value)
         return preferred
 
+    def _delayed_reveal(self, state: GameState, player_id: str) -> bool:
+        """One stable draw per day, only after the other AI mason has come out."""
+        if not self._conversational or not self._freemason_public_plan or state.day < 2:
+            return False
+        leader, partner, full = self._freemason_public_plan
+        if full or partner != player_id or not state.players[leader].alive:
+            return False
+        if not any(
+            c.player_id == leader and c.claimed_role == RoleName.FREEMASON
+            for c in state.co_declarations
+        ):
+            return False
+        rng = random.Random(f"{self._seed}:reveal:{state.day}:{partner}")
+        return rng.random() < village.DELAYED_REVEAL
+
     def _freemason_must_hide(self, state: GameState, player_id: str) -> bool:
         if self._freemason_public_plan is None:
             return False
@@ -2826,6 +3057,7 @@ class AICoordinator:
             player_id == partner
             and state.players[leader].alive
             and not partner_under_black
+            and not self._delayed_reveal(state, player_id)
             and (not full_reveal or not named_for_confirmation)
             and not any(claim.player_id == player_id for claim in state.co_declarations)
         )
@@ -2845,6 +3077,8 @@ class AICoordinator:
                 return "共有者として報告します。相方は死亡しました。"
             return None
         if player_id == leader:
+            if self._conversational and not state.players[partner].alive:
+                return "共有者CO。相方は死亡しました。"
             if full_reveal:
                 return f"共有者CO。相方は{self._spoken_label(state, partner)}です。"
             return "共有者CO。相方は生存しています。"
@@ -2852,7 +3086,10 @@ class AICoordinator:
             claim.target_id == player_id and claim.is_werewolf
             for claim in state.public_result_claims
         )
-        if player_id == partner and (not state.players[leader].alive or partner_under_black):
+        if player_id == partner and (
+            not state.players[leader].alive or partner_under_black
+            or self._delayed_reveal(state, player_id)
+        ):
             status = "死亡した" if not state.players[leader].alive else ""
             return f"共有者CO。相方は{status}{self._spoken_label(state, leader)}です。"
         return None
@@ -3112,9 +3349,17 @@ class AICoordinator:
                     else None
                 ),
             )
-            output = await self._agents[player_id].generate_vote(
-                system, messages, candidates, preferred_targets=self._belief_targets(player_id)
-            )
+            if self._conversational:
+                style = self._personalities[player_id]
+                system += (
+                    f"\n投票時の判断の癖：{style.thinking_style}。{style.emotional_tendency}。"
+                    "発言の少なさだけで狼と決めず、誰の問いに何を答えたかを確認。"
+                    "自分の見立てと指定を区別し、変えた時は根拠を一つ示す。"
+                )
+            with calling_as(task="endgame" if len(state.alive_ids()) <= 4 else "vote"):
+                output = await self._agents[player_id].generate_vote(
+                    system, messages, candidates, preferred_targets=self._belief_targets(player_id)
+                )
         self._record(
             state,
             player_id,
@@ -3611,6 +3856,8 @@ class AICoordinator:
             return
 
         if state.day == 0:
+            if self._conversational:
+                await self._run_wolf_chat_round(controller, state)
             if state.pending_divine is None:
                 seer_id = self._find_ai_with_role(state, RoleName.SEER)
                 if seer_id is not None:
@@ -3659,6 +3906,8 @@ class AICoordinator:
         candidates = [pid for pid in candidates if pid not in self._observer_player_ids]
         if not candidates:
             return
+        if self._conversational:
+            candidates = village.fresh(state, seer_id, candidates)
         system, messages = self._context.build_night_action_context(
             state, seer_id, "divine", candidates, board_memo=self._memo_for(state, seer_id)
         )
@@ -3666,8 +3915,17 @@ class AICoordinator:
         if coded is not None:
             output = coded
         else:
+            preferred = self._belief_targets(seer_id)
+            if self._conversational and state.day:
+                options = candidates.copy()
+                random.Random(f"{self._seed}:seer:{state.day}").shuffle(options)
+                ranked = village.priorities(state, seer_id, options, [])
+                system += "\n比較候補（他も可）：" + "、".join(
+                    state.players[p].name for p in ranked[:3]
+                )
+                preferred = ranked
             output = await self._agents[seer_id].generate_night_action(
-                system, messages, candidates, preferred_targets=self._belief_targets(seer_id)
+                system, messages, candidates, preferred_targets=preferred
             )
         self._record(state, seer_id, "night_action", text=output.reason, target=output.target)
         if self._submit_audited_night_action(
@@ -3697,6 +3955,13 @@ class AICoordinator:
             for value in (memo.get("trusted_seer"), *(memo.get("trusted") or []))
             if isinstance(value, str) and value
         ]
+        if self._conversational:
+            options = candidates.copy()
+            random.Random(f"{self._seed}:hunter:{state.day}").shuffle(options)
+            trusted = village.priorities(state, hunter_id, options, trusted)
+            system += "\n護衛比較候補（他も可）：" + "、".join(
+                state.players[p].name for p in trusted[:3]
+            )
         coded = self._coded_night_target(hunter_id, "guard", candidates)
         if coded is not None:
             output = coded
@@ -3814,10 +4079,17 @@ class AICoordinator:
             # v3 lets each wolf talk: the chat is where the attack gets decided.
             await self._run_team_plan(controller, state, wolf_ids, "wolf")
             return
+        if self._conversational:
+            # Let the seer respond to a partner's offer, not anticipate it.
+            wolf_ids.sort(
+                key=lambda p: self._deception_role(p) == "fake_seer", reverse=state.day == 0
+            )
         for pid in wolf_ids:
             system, messages = self._context.build_wolf_chat_context(
                 state, pid, board_memo=self._memo_for(state, pid)
             )
+            if self._conversational:
+                system += "\n" + pack.night_job(state, pid, self._wolf_deception)
             output = await self._agents[pid].generate_wolf_chat(system, messages)
             self._record(
                 state,

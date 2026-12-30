@@ -102,6 +102,8 @@ class Settings(BaseSettings):
     werewolf_discussion_wait_seconds: float = 45.0
 
     werewolf_llm_provider: str = "mock"
+    openai_api_key: str = ""
+    werewolf_openai_model: Literal["standard", "gpt-4.1-mini", "gpt-4.1"] = "standard"
     # legacy: every decision goes through the model, with no fact ledger.
     # v2: the reasoning layer decides votes, night actions and the speaking
     # order in code, and the model is left with wording. Kept for comparison
@@ -286,7 +288,7 @@ class Settings(BaseSettings):
             return ""
         return value.strip()
 
-    @field_validator("werewolf_anthropic_api_key", "luna_api_key", mode="before")
+    @field_validator("werewolf_anthropic_api_key", "luna_api_key", "openai_api_key", mode="before")
     @classmethod
     def _unquote_api_key(cls, value: object) -> object:
         """A key never contains quotes or whitespace, so they are dropped.

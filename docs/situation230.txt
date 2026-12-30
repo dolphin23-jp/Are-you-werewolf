@@ -1,0 +1,98 @@
+base late 52 101 0.515
+base other 384 1213 0.317
+bus early 306 1838 0.166
+bus late 41 154 0.266
+bus mid 229 1003 0.228
+cell 共 early False 16 77 0.208
+cell 共 early True 54 190 0.284
+cell 共 late False 0 1 0.0
+cell 共 late True 4 8 0.5
+cell 共 mid False 11 26 0.423
+cell 共 mid True 14 42 0.333
+cell 占 early False 7 49 0.143
+cell 占 early True 19 83 0.229
+cell 占 late False 1 3 0.333
+cell 占 late True 5 9 0.556
+cell 占 mid False 7 37 0.189
+cell 占 mid True 9 37 0.243
+cell 村 early False 61 268 0.228
+cell 村 early True 166 557 0.298
+cell 村 late False 22 49 0.449
+cell 村 late True 30 52 0.577
+cell 村 mid False 66 174 0.379
+cell 村 mid True 91 214 0.425
+cell 狂 early False 5 34 0.147
+cell 狂 early True 13 66 0.197
+cell 狂 late False 5 9 0.556
+cell 狂 late True 6 11 0.545
+cell 狂 mid False 11 32 0.344
+cell 狂 mid True 6 26 0.231
+cell 狐 early False 9 41 0.22
+cell 狐 early True 20 75 0.267
+cell 狐 late False 1 2 0.5
+cell 狐 late True 3 6 0.5
+cell 狐 mid False 6 19 0.316
+cell 狐 mid True 10 23 0.435
+cell 狩 early False 3 24 0.125
+cell 狩 early True 22 78 0.282
+cell 狩 late False 1 3 0.333
+cell 狩 late True 6 6 1.0
+cell 狩 mid False 6 19 0.316
+cell 狩 mid True 8 25 0.32
+cell 狼 early False 30 134 0.224
+cell 狼 early True 102 304 0.336
+cell 狼 late False 26 40 0.65
+cell 狼 late True 18 29 0.621
+cell 狼 mid False 38 119 0.319
+cell 狼 mid True 33 103 0.32
+cell 霊 early False 6 29 0.207
+cell 霊 early True 14 70 0.2
+cell 霊 late False 2 2 1.0
+cell 霊 late True 2 3 0.667
+cell 霊 mid False 0 7 0.0
+cell 霊 mid True 11 24 0.458
+majority early multiple False 104 169 0.615
+majority early multiple True 321 498 0.645
+majority early publicShared False 129 198 0.652
+majority early publicShared True 296 469 0.631
+majority early seer False 92 123 0.748
+majority early seer True 333 544 0.612
+majority early shared False 11 11 1.0
+majority early shared True 414 656 0.631
+majority late multiple False 249 304 0.819
+majority late multiple True 28 34 0.824
+majority late publicShared False 179 228 0.785
+majority late publicShared True 98 110 0.891
+majority late seer False 223 275 0.811
+majority late seer True 54 63 0.857
+majority late shared False 136 173 0.786
+majority late shared True 141 165 0.855
+majority mid multiple False 272 328 0.829
+majority mid multiple True 231 264 0.875
+majority mid publicShared False 206 249 0.827
+majority mid publicShared True 297 343 0.866
+majority mid seer False 266 319 0.834
+majority mid seer True 237 273 0.868
+majority mid shared False 87 113 0.77
+majority mid shared True 416 479 0.868
+repeat early False 61 268 0.228
+repeat early True 166 557 0.298
+repeat late False 22 49 0.449
+repeat late True 30 52 0.577
+repeat mid False 66 174 0.379
+repeat mid True 91 214 0.425
+repeatRole 共 99 344 0.288
+repeatRole 占 48 218 0.22
+repeatRole 村 436 1314 0.332
+repeatRole 狂 46 178 0.258
+repeatRole 狐 49 166 0.295
+repeatRole 狩 46 155 0.297
+repeatRole 狼 247 729 0.339
+repeatRole 霊 35 135 0.259
+revote 392 465 0.843
+voteSeer early False 289 3948 0.073
+voteSeer early True 120 713 0.168
+voteSeer late False 60 163 0.368
+voteSeer late True 76 156 0.487
+voteSeer mid False 385 2008 0.192
+voteSeer mid True 242 919 0.263
