@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from app.ai.co_detection import detect_claimed_role
 from app.ai.conviction import PROPOSAL
 from app.ai.personalities import Personality
+from app.ai.speech_context import response_biases
 from app.ai.table_read import attention
 from app.engine.state import ChatChannel, ChatMessage, GameState
 from app.sessions.models import DiscussionRoundState
@@ -95,6 +96,7 @@ class Conversation:
             if pid == lines[-1].author_id:
                 continue
             persona = personas[pid]
+            ask, vote, read, brevity, turn = response_biases(state, pid, lines)
             count = round_state.speech_counts.get(pid, 0)
             silence = next(
                 (i for i, m in enumerate(reversed(lines)) if m.author_id == pid), len(lines)
@@ -154,11 +156,18 @@ class Conversation:
                 )
                 if _demand(m.content) and not addressed:
                     urgency -= 2
+                # Slightly prefer a relevant reply opportunity. No scripted claims.
+                if not (addressed or persuade):
+                    if proposal:
+                        urgency += vote
+                    elif relevant or challenge:
+                        urgency += read
                 weight = persona.talkativeness
                 if count >= round(pace * weight + 1) and not addressed:
                     continue
                 score = (
                     urgency
+                    + 2 * turn
                     + min(silence, 20) * 0.09
                     + weight * 2
                     - count / weight
@@ -168,11 +177,11 @@ class Conversation:
                 if (
                     challenge
                     and not (addressed or proposal or _demand(m.content))
-                    and questions < profile.question
+                    and questions < profile.question + ask
                 ):
                     angle = "相手の推理で気になる一点だけ、短く問い返す"
                 short = not persuade and rng.random() < reply_rate(
-                    profile.short, fraction, persona.verbosity
+                    profile.short + brevity, fraction, persona.verbosity
                 )
                 ranked.append(
                     (score, Cue(pid, m, angle, short, names.get(subject, "") if subject else ""))

@@ -827,6 +827,8 @@ class AICoordinator:
             seat = self.reasoning.seats[player_id]
             if plan := progression.guidance(state, player_id, seat):
                 memo += "\n" + plan
+            if ballot := self.reasoning.ballot_note(state, player_id):
+                memo += "\n" + ballot
             note = self._conviction.note(state, player_id, seat.traits, seat.solver)
             if note:
                 memo += "\n" + note

@@ -144,3 +144,64 @@ def test_cover_survives_private_plan(role, cards, phrase):
     s.players["p1"].role = role
     plan = guidance(s, "p1", seat)
     assert phrase in plan and "私情報" in plan
+
+
+def test_discussion_visibility_and_retractions():
+    from app.ai.board_history import discussion
+    from app.engine.state import ChatChannel, ChatMessage
+
+    s, _ = board(10)
+
+    def say(author, text, channel=ChatChannel.PUBLIC):
+        s.chat_log.append(ChatMessage(str(len(s.chat_log)), author, text, channel, s.day))
+
+    say("p2", "残り２狼だ")
+    say("p2", "占い切り")
+    say("p2", "占い切り")
+    say("p1", "残り3狼")
+    say("p4", "残り1狼", ChatChannel.WOLF)
+    say("p5", "明日占い切り")
+    assert discussion(s, "p1") == ({"p2": 2}, 1)
+    say("p2", "撤回")
+    assert discussion(s, "p1") == ({}, 0)
+
+
+def test_weighted_worlds_update_without_double_counting():
+    from app.engine.state import ChatChannel, ChatMessage, DeathCause, DeathRecord
+
+    s, seat = board(10, "conformist")
+    b = seat.belief.state
+    s.death_records.append(DeathRecord("p12", DeathCause.EXECUTED, 2))
+
+    def weights():
+        o = estimate(s, seat.solver, b, seat.traits)
+        assert len(o.scenarios) > 1
+        assert sum(x.weight for x in o.scenarios) == pytest.approx(1)
+        assert all(seat.solver.is_possible(x.world) for x in o.scenarios)
+        return sum(x.weight for x in o.scenarios if x.wolves == 2)
+
+    initial = weights()
+    s.chat_log.append(ChatMessage("a", "p3", "残り2狼", ChatChannel.PUBLIC, 3))
+    revised = weights()
+    assert revised > initial
+    assert weights() == revised
+    s.append_speech_event(
+        "p4", E.ABILITY_RESULT, role=R.MEDIUM, target_id="p12", result_is_werewolf=True
+    )
+    assert weights() > revised
+
+
+def test_yesterdays_estimate_is_updated_before_execution():
+    from app.ai.board_history import history
+    from app.engine.state import ChatChannel, ChatMessage, DeathCause, DeathRecord
+
+    s, seat = board(10, "conformist")
+    s.death_records.extend(
+        [DeathRecord("p11", DeathCause.EXECUTED, 1), DeathRecord("p12", DeathCause.EXECUTED, 2)]
+    )
+    b = seat.belief.state
+    prior = history(s, b, seat.traits)
+    s.chat_log.append(ChatMessage("b", "p3", "残り2狼", ChatChannel.PUBLIC, 2))
+    updated = history(s, b, seat.traits)
+    assert updated[2] - updated[3] > prior[2] - prior[3]
+    assert updated[1] - updated[3] > prior[1] - prior[3]

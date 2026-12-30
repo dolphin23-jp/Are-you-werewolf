@@ -79,15 +79,20 @@ def cut_signals(s: GameState) -> tuple[float, ...]:
     )
 
 
-def proposals(s: GameState, observer: str) -> dict[str, float]:
+def speakers(s: GameState, observer: str, *, revised: bool = False) -> dict[str, tuple[str, int]]:
     """Last explicit current proposal per speaker. Do not parse votes or private talk."""
     leaders = {c.player_id for c in s.co_declarations if c.claimed_role == R.FREEMASON}
     names = sorted(((s.players[p].name, p) for p in s.alive_ids()), key=lambda x: -len(x[0]))
-    by_speaker = {}
+    by_speaker: dict[str, tuple[str, int]] = {}
     for m in s.chat_log:
         if m.channel != ChatChannel.PUBLIC or m.author_id == observer or m.day != s.day:
             continue
         text = re.sub(r"\s+", "", m.content)
+        if revised and re.fullmatch(
+            r"(?:今日の)?(?:指定|吊り先|投票先|吊り)?(?:を)?撤回[。!！]?", text
+        ):
+            by_speaker.pop(m.author_id, None)
+            continue
         if len(text) > 55 or re.search(
             r"明日|昨日|なら|場合|ない|なく|やめ|仮定|[?？「」]|>>|撤回|反対|以外|吊るな|変更前",
             text,
@@ -109,6 +114,11 @@ def proposals(s: GameState, observer: str) -> dict[str, float]:
                     2 if designation and m.author_id in leaders else 1,
                 )
                 break
+    return by_speaker
+
+
+def proposals(s: GameState, observer: str) -> dict[str, float]:
+    by_speaker = speakers(s, observer)
     scores: Counter[str] = Counter()
     for pid, weight in by_speaker.values():
         scores[pid] += weight

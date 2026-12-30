@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from app.ai.reasoning.belief.corrections import (
     CorrectionStatus,
@@ -60,6 +61,11 @@ from app.ai.reasoning.solver.backend import Certainty, has_role
 from app.ai.reasoning.solver.queries import RoleSolver
 from app.ai.reasoning.timeline import find_timeline_conflicts
 from app.engine.roles import ROLE_DEFINITIONS, RoleName, Team
+from app.engine.state import GameState
+
+if TYPE_CHECKING:
+    from app.ai.ballot_links import Link
+    from app.ai.progression import Outlook
 
 # Default soft weights. Collected here rather than scattered through the
 # derivation so the whole scale can be read -- and later tuned -- in one place.
@@ -164,9 +170,14 @@ class BeliefEngine:
         self.state = PlayerBeliefState(
             player_id=player_id, perspective_id=perspective.perspective_id
         )
+        self.review_note = ""
+        self._seen:dict[str,int]={}
+        self.links: dict[str, list[Link]] = {}
+        self.link_context: tuple[Outlook, RoleSolver, dict[str, float]] | None = None
         self._perspective = perspective
         # Traits scale soft evidence only. Nothing here can move a hard verdict.
         self.traits = traits or CognitiveTraits()
+        self._switch_cost = self.traits.switching_cost
         self._evidence: dict[str, EvidenceRecord] = {}
         self._hard: dict[str, Certainty] = {}
         # What the table can settle without any seat's private knowledge.
@@ -243,6 +254,8 @@ class BeliefEngine:
         solver: RoleSolver | None = None,
         observations: ObservationSet | None = None,
         public_certainties: Mapping[str, Certainty] | None = None,
+        *,
+        board: GameState | None = None,
     ) -> None:
         """Derive evidence from the public record and recompute.
 
@@ -270,7 +283,8 @@ class BeliefEngine:
         if solver is not None:
             self._derive_solver_facts(ledger, solver)
             self._derive_vote_evidence(ledger)
-        self.recompute(ledger)
+        self.link_context = None
+        self.recompute(ledger, board=board, solver=solver)
 
     def synchronise_public_facts(
         self, ledger: PublicFactLedger, observations: ObservationSet | None = None
@@ -611,9 +625,7 @@ class BeliefEngine:
         )
 
     def _adjust_trust(self, player_id: str, delta: float) -> None:
-        self.state.source_trust[player_id] = (
-            self.state.source_trust.get(player_id, 0.0) + delta
-        )
+        self.state.source_trust[player_id] = self.state.source_trust.get(player_id, 0.0) + delta
 
     # -- recomputation --
 
@@ -621,13 +633,24 @@ class BeliefEngine:
         """Convenience for callers holding a `GameState` rather than a ledger."""
         self.recompute(PublicFactLedger(state))  # type: ignore[arg-type]
 
-    def recompute(self, ledger: PublicFactLedger) -> None:
+    def recompute(
+        self,
+        ledger: PublicFactLedger,
+        *,
+        board: GameState | None = None,
+        solver: RoleSolver | None = None,
+    ) -> None:
         """Rebuild every score from the evidence that is still active.
 
         Rebuilt, not adjusted: an incremental update can leave a score carrying
         the ghost of a retracted argument, and the whole point here is that it
         cannot.
         """
+        personal = self.link_context is not None or (
+            board is not None
+            and len(board.players) == 17
+            and self._utility_inputs(ledger).actor_team == Team.VILLAGE
+        )
         wolf_scores: dict[str, float] = {}
         fox_scores: dict[str, float] = {}
         links: dict[str, list[str]] = {}
@@ -635,14 +658,22 @@ class BeliefEngine:
             if record.subject_id is None:
                 continue
             weight = record.weight * self.traits.scale_for(record.category)
+            if personal and record.category in {
+                "accusation",
+                "majority_pressure",
+                "contested_claim",
+                "published_black",
+                "published_white",
+            }:
+                since = self._seen.setdefault(record.evidence_id, ledger.day)
+                age = max(0, ledger.day - since)
+                # Preserve continuing contradictions and hard solver knowledge.
+                floor = 0.45 if record.category.startswith("published") else 0.1
+                weight *= max(floor, min(0.90, 0.45 + 0.19 * self.traits.stubbornness) ** age)
             if record.category in _WOLF_CATEGORIES:
-                wolf_scores[record.subject_id] = (
-                    wolf_scores.get(record.subject_id, 0.0) + weight
-                )
+                wolf_scores[record.subject_id] = wolf_scores.get(record.subject_id, 0.0) + weight
             elif record.category.startswith("fox"):
-                fox_scores[record.subject_id] = (
-                    fox_scores.get(record.subject_id, 0.0) + weight
-                )
+                fox_scores[record.subject_id] = fox_scores.get(record.subject_id, 0.0) + weight
             links.setdefault(record.subject_id, []).append(record.evidence_id)
 
         # Hard verdicts stay out of the public suspicion scale entirely. They
@@ -669,7 +700,45 @@ class BeliefEngine:
         }
         if not self._alive_ids:
             self._alive_ids = frozenset(ledger.alive_ids())
-        self._recompute_utilities(ledger)
+        self._recompute_utilities(ledger, personal)
+        if (
+            board is not None
+            and solver is not None
+            and len(board.players) == 17
+            and self._utility_inputs(ledger).actor_team == Team.VILLAGE
+            and ledger.is_alive(self.state.player_id)
+        ):
+            from app.ai.progression import estimate
+            from app.ai.reassessment import persuasion
+
+            outlook = estimate(board, solver, self.state, self.traits)
+            if outlook:
+                self.link_context = (outlook, solver, persuasion(board, self.state, self.traits))
+        self._switch_cost = self.traits.switching_cost
+        self.review_note = ""
+        prior = self.links
+        self.links = {}
+        if self.link_context:
+            from app.ai.ballot_links import evaluate
+            from app.ai.reassessment import review
+
+            self.links = evaluate(ledger, self.state, self.traits, *self.link_context)
+            for pid, reasons in self.links.items():
+                self.state.execution_utility_scores[pid] += max(
+                    -1.5, min(2.5, sum(r.delta for r in reasons))
+                )
+            self._switch_cost, self.review_note = review(
+                ledger, self.state, self.traits, self.link_context[2]
+            )
+        incumbent = self.state.current_execution_target
+        if incumbent and prior.get(incumbent):
+            active = {
+                (r.kind, r.source, r.day) for r in self.links.get(incumbent, []) if r.delta > 0
+            }
+            if any(
+                r.delta > 0 and (r.kind, r.source, r.day) not in active for r in prior[incumbent]
+            ):
+                self.state.current_execution_target = None
         self._rank_hypotheses(ledger)
         self._choose_targets(ledger)
 
@@ -687,19 +756,19 @@ class BeliefEngine:
             already_divined=self._already_divined,
         )
 
-    def _recompute_utilities(self, ledger: PublicFactLedger) -> None:
+    def _recompute_utilities(self, ledger: PublicFactLedger, personal: bool) -> None:
         inputs = self._utility_inputs(ledger)
         players = ledger.known_player_ids()
         self.state.execution_utility_scores = {
             pid: execution_utility(inputs, pid) for pid in players
         }
         if inputs.actor_team == Team.VILLAGE and len(players) == 17:
-            self._weigh_public_ballots(ledger)
+            self._weigh_public_ballots(ledger, personal)
         self.state.divine_utility_scores = {pid: divine_utility(inputs, pid) for pid in players}
         self.state.guard_utility_scores = {pid: guard_utility(inputs, pid) for pid in players}
         self.state.attack_utility_scores = {pid: attack_utility(inputs, pid) for pid in players}
 
-    def _weigh_public_ballots(self, ledger: PublicFactLedger) -> None:
+    def _weigh_public_ballots(self, ledger: PublicFactLedger, personal: bool) -> None:
         """Personal tie preferences on soft execution utility, never on hard facts."""
         prior = ledger.votes_on(ledger.day - 1)
         final = {v.voter_id: v.target_id for v in prior}
@@ -713,9 +782,10 @@ class BeliefEngine:
             # Own vote, other voters' support, and a late switch are distinct facts.
             own = final.get(me) == pid
             support = min(3, counts[pid] - int(own))
-            adjustment = 0.34 * own * t.stubbornness + 0.15 * support * t.scale_for(
-                "majority_pressure"
-            )
+            adjustment = 0.15 * support * t.scale_for("majority_pressure")
+            # Ledger-only callers lack a persistent incumbent and reassessment.
+            if own and not personal:
+                adjustment += 0.34 * t.stubbornness
             adjustment += 0.23 * (pid in changed) * (t.evidence_weight + t.contrarianism)
             if final.get(pid) == me:
                 adjustment += 0.19 * t.emotional_susceptibility
@@ -784,7 +854,7 @@ class BeliefEngine:
             )
             if (
                 incumbent_score is not None
-                and eligible[0][1] - incumbent_score < self.traits.switching_cost
+                and eligible[0][1] - incumbent_score < self._switch_cost
             ):
                 eligible = [(incumbent, incumbent_score)] + [
                     item for item in eligible if item[0] != incumbent

@@ -7,6 +7,7 @@ from itertools import product
 from math import exp, log
 from typing import TYPE_CHECKING
 
+from app.ai.board_history import discussion, history
 from app.ai.board_signals import cut_signals, proposals, signals
 from app.ai.board_weights import CUT_LOGIT, WOLF_LOGITS
 from app.ai.progression_counts import BOARDS, FIRST_CUT
@@ -23,6 +24,15 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class Scenario:
+    wolves: int
+    fox: int
+    mad: int
+    weight: float
+    world: Hypothesis
+
+
+@dataclass(frozen=True)
 class Outlook:
     wolves: int
     fox: int
@@ -31,6 +41,8 @@ class Outlook:
     ropes: int
     worst: int
     world: Hypothesis
+
+    scenarios: tuple[Scenario, ...] = ()
 
     @property
     def margin(self) -> int:
@@ -87,22 +99,37 @@ def estimate(
         sum(a * b for a, b in zip(coef, features, strict=True)) for coef in WOLF_LOGITS
     ]
 
-    def wolf_rank(wolves: int) -> float:
-        mass = sum(x[0] for x in candidates if x[1] == wolves)
+    updates = history(state, belief, traits) if 7 <= n <= 11 else {}
+
+    def wolf_rank(wolves: int, mass: float) -> float:
+        caution = (0.95 if updates else 0.42) * (traits.risk_aversion - 1)
         return (
-            0.75 * logits[wolves - 1]
-            + 0.25 * log(mass)
-            + 0.42 * (traits.risk_aversion - 1) * wolves
+            updates.get(wolves, 0) + 0.75 * logits[wolves - 1] + 0.25 * log(mass) + caution * wolves
         )
 
-    preferred = max({x[1] for x in candidates}, key=wolf_rank)
+    preferred = max(
+        {x[1] for x in candidates},
+        key=lambda k: wolf_rank(k, sum(x[0] for x in candidates if x[1] == k)),
+    )
     # Endgame samples are sparse. Prefer the feasible joint deal over extrapolation.
     if n <= 6:
         preferred = max(candidates, key=lambda x: x[0])[1]
     pick = max((x for x in candidates if x[1] == preferred), key=lambda x: x[0])
     _, w, f, c, h = pick
     ropes = (n - 1) // 2
-    return Outlook(w, f, c, fox, ropes, ropes - max(x[1] + x[2] + x[3] for x in worlds), h)
+    # Preserve the fox marginal, then allocate each branch across wolf and madman counts.
+    ranked = []
+    for flag in (0, 1):
+        branch = [x for x in worlds if x[2] == flag]
+        masses = {k: sum(x[0] for x in branch if x[1] == k) for k in {x[1] for x in branch}}
+        scores = {k: exp(wolf_rank(k, m)) if n > 6 else m for k, m in masses.items()}
+        for weight, k, _, mad, world in branch:
+            share = (fox if flag else 1 - fox) * scores[k] / sum(scores.values())
+            ranked.append(Scenario(k, flag, mad, share * weight / masses[k], world))
+    ranked.sort(key=lambda x: x.weight, reverse=True)
+    return Outlook(
+        w, f, c, fox, ropes, ropes - max(x[1] + x[2] + x[3] for x in worlds), h, tuple(ranked)
+    )
 
 
 def cut_now(
@@ -191,6 +218,16 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
         f"【非公開の進行仮説】残{o.wolves}狼・狐{fox}・狂{o.mad}。通常{o.ropes}吊り、"
         f"余裕{o.margin:+}（最悪{o.worst:+}）。"
     ]
+    alternative = next((x for x in o.scenarios if x.wolves != o.wolves), None)
+    if alternative and role not in (R.WEREWOLF, R.MADMAN, R.FOX):
+        notes.append(
+            f"対抗案は残{alternative.wolves}狼・狐{alternative.fox}・狂{alternative.mad}。霊結果と過去票を照合し、根拠が崩れたら切り替える。"
+        )
+    _, cut_calls = discussion(state, pid)
+    # A lone generic call is weaker evidence than a named execution proposal.
+    momentum = min(2, max(-2, cut_calls)) * (1.15 if abs(cut_calls) >= 2 else 0.52)
+    if against > pro and momentum > 0:
+        momentum *= 0.35
     urgent = 2 * o.wolves >= n - 2
     if state.phase == Phase.RUNOFF:
         notes.append("決選候補内で、最後の狼吊りと飽和の危険を比較。候補外には投票しない。")
@@ -240,7 +277,7 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
         t,
         first,
         state=state,
-        advocacy=pro - against,
+        advocacy=pro - against + momentum,
         trust_gap=max((belief.claim_trust.get(p, 0) for p in seers), default=0)
         - min((belief.claim_trust.get(p, 0) for p in seers), default=0),
     ):
