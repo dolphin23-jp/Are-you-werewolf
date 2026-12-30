@@ -1,8 +1,11 @@
+import { useEffect, useState } from "react";
 import { endDiscussion, startDiscussion, startNight } from "../../api/client";
+import { PHASE_LABELS, type GameView } from "../../api/types";
 import { AiBudgetNotice } from "../common/AiBudgetNotice";
-import { PhaseBanner } from "../common/PhaseBanner";
+import { RoundTable } from "../council/RoundTable";
+import { PlayerDetails } from "../council/PlayerDetails";
+import { Sheet } from "../council/Sheet";
 import { RolePanel } from "../panels/RolePanel";
-import { PlayerListPanel } from "../panels/PlayerListPanel";
 import { ChatPanel } from "../panels/ChatPanel";
 import { NightActionPanel } from "../panels/NightActionPanel";
 import { VotePanel } from "../panels/VotePanel";
@@ -10,6 +13,26 @@ import { COPanel } from "../panels/COPanel";
 import { DebugPanel } from "../panels/DebugPanel";
 import { GameOverScreen } from "./GameOverScreen";
 import { useGameStore } from "../../state/gameStore";
+
+type Overlay = "journal" | "role" | "advance" | { player: string };
+
+function announcement(view: GameView) {
+  const morning = view.phase === "dawn";
+  const names = view.players.filter((p) => !p.alive && (morning
+    ? p.death_day === view.day && p.death_cause !== "executed"
+    : p.death_day === view.day && p.death_cause === "executed"))
+    .map((p) => p.name).join("、");
+  if (morning) return names ? `${names} が犠牲になりました` : "昨夜の犠牲者はいません";
+  return names ? `${names} が処刑されました` : "処刑された人はいません";
+}
+
+function Icon({ book = false }: { book?: boolean }) {
+  return <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+    strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+    {book ? <path d="M12 6Q8 3 2 4V19Q8 18 12 21Q16 18 22 19V4Q16 3 12 6V21" />
+      : <><rect x="5" y="2" width="14" height="20" rx="2" /><path d="M12 7L15 12L12 17L9 12Z" /></>}
+  </svg>;
+}
 
 export function MainGameScreen() {
   const view = useGameStore((s) => s.view);
@@ -20,21 +43,26 @@ export function MainGameScreen() {
   const setBusy = useGameStore((s) => s.setBusy);
   const refreshView = useGameStore((s) => s.refreshView);
   const setError = useGameStore((s) => s.setError);
+  const setSpeaker = useGameStore((s) => s.setSelectedSpeakerId);
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [focusMessage, setFocusMessage] = useState<{ id: string }>();
+  const [selection, setSelection] = useState<{ id: string; turn: string }>();
+  const turn = [sessionId, view?.day, view?.phase, view?.vote_round].join(":");
+
+  useEffect(() => {
+    setOverlay(null);
+    setExpanded(false);
+  }, [turn]);
 
   if (!view || !sessionId) {
-    return (
-      <div className="screen screen--main">
-        <p>ゲーム情報を読み込んでいます...</p>
-      </div>
-    );
+    return <div className="screen"><p>ゲーム情報を読み込んでいます...</p></div>;
   }
-
-  if (view.phase === "game_over") {
-    return <GameOverScreen />;
-  }
+  if (view.phase === "game_over") return <GameOverScreen />;
 
   const runAction = async (action: (id: string) => Promise<void>) => {
     setBusy(true);
+    setOverlay(null);
     try {
       await action(sessionId);
       await refreshView();
@@ -44,44 +72,93 @@ export function MainGameScreen() {
       setBusy(false);
     }
   };
+  const inspect = (player: string) => setOverlay({ player });
+  const openMessage = (id: string) => {
+    setOverlay(null);
+    setFocusMessage({ id });
+    setExpanded(true);
+  };
+  const selected = selection?.turn === turn ? selection : undefined;
+  const alive = view.players.filter((p) => p.alive).length;
+  const { phase, day } = view;
+  // The engine increments the day at the start of discussion, after dawn.
+  const displayDay = phase === "dawn" ? day + 1 : day;
 
   return (
-    <div className="screen screen--main">
-      <PhaseBanner phase={view.phase} day={view.day} connected={connected} />
-      <AiBudgetNotice exhausted={view.ai_budget_exhausted} costUsd={view.ai_cost_usd} />
-      {error && <p className="error-text">{error}</p>}
-
-      <div className="main-game-layout">
-        <div className="main-game-layout__sidebar">
-          <RolePanel />
-          <PlayerListPanel />
-          <COPanel />
+    <main className="council" data-phase={phase} onPointerMove={(event) => {
+      if (event.pointerType !== "mouse") return;
+      const style = event.currentTarget.style;
+      style.setProperty("--pan-x", `${(0.5 - event.clientX / window.innerWidth) * 18}px`);
+      style.setProperty("--pan-y", `${(0.5 - event.clientY / window.innerHeight) * 10}px`);
+    }} onKeyDown={(event) => {
+      if (event.key === "Escape" && !overlay) setExpanded(false);
+    }}>
+      <div className="hall-art" aria-hidden="true" />
+      <header className="council-top">
+        <div className="top-group">
+          <button type="button" className="tool" onClick={() => setOverlay("role")}><Icon />役職</button>
+          <button type="button" className="tool" onClick={() => setOverlay("journal")}><Icon book />手帳</button>
         </div>
-        <div className="main-game-layout__center">
-          <ChatPanel />
-          <NightActionPanel />
-          <VotePanel />
-
-          {view.phase === "dawn" && (
-            <button className="btn btn--primary" disabled={busy} onClick={() => void runAction(startDiscussion)}>
-              議論を始める
-            </button>
-          )}
-          {view.phase === "discussion" && (
-            <button className="btn btn--primary" disabled={busy} onClick={() => void runAction(endDiscussion)}>
-              投票へ進む
-            </button>
-          )}
-          {view.phase === "vote_result" && (
-            <button className="btn btn--primary" disabled={busy} onClick={() => void runAction(startNight)}>
-              夜へ進む
-            </button>
-          )}
+        <div className="phase-info">
+          <h1>{displayDay === 0 ? "初日" : `${displayDay}日目`}<span>✦</span>{PHASE_LABELS[phase]}</h1>
+          <div>
+            <span className={`connection-dot connection-dot--${connected ? "on" : "off"}`}
+              title={connected ? "接続中" : "再接続中"} /> 生存 {alive} / {view.players.length}
+          </div>
         </div>
-        <div className="main-game-layout__sidebar">
-          <DebugPanel />
+        <div className="top-group">
+          {phase === "discussion" && <button type="button" className="tool advance" disabled={busy}
+            onClick={() => setOverlay("advance")}>投票へ<span>進む</span> ›</button>}
         </div>
+      </header>
+      <div className="council-alerts">
+        <AiBudgetNotice exhausted={view.ai_budget_exhausted} costUsd={view.ai_cost_usd} />
+        {error && <p className="error-text" role="alert">{error}</p>}
       </div>
-    </div>
+      <RoundTable key={turn} view={view} onInspect={inspect} onMessage={openMessage}>
+        <NightActionPanel selection={selected} />
+        <VotePanel selection={selected} />
+        {(phase === "dawn" || phase === "vote_result") &&
+          <div className="phase-announcement">
+            <p>{announcement(view)}</p>
+            <button className="btn btn--primary" disabled={busy}
+              onClick={() => void runAction(phase === "dawn" ? startDiscussion : startNight)}>
+              {busy ? "進行中…" : phase === "dawn" ? "議論を始める" : "夜へ進む"}
+            </button>
+          </div>}
+        {phase === "discussion" && <p className="waiting-text">発言を待っています…</p>}
+      </RoundTable>
+      {expanded && <div className="chat-shade" onClick={() => setExpanded(false)} />}
+      <div className="chat-anchor">
+        <ChatPanel expanded={expanded} onExpand={setExpanded} focusMessage={focusMessage} onInspect={inspect} />
+      </div>
+      {overlay && <Sheet title={
+        overlay === "journal" ? "推理手帳" : overlay === "role" ? "自分の役職" :
+          overlay === "advance" ? "議論を終了しますか？" : "参加者の記録"
+      } onDismiss={() => setOverlay(null)}>
+        {overlay === "role" && <RolePanel />}
+        {overlay === "journal" && <>
+          <COPanel onMessage={openMessage} />
+          <details className="spectator"><summary>観戦・デバッグ（ネタバレあり）</summary><DebugPanel /></details>
+        </>}
+        {overlay === "advance" && phase === "discussion" && <>
+          <p>投票に進むと、今日の議論には戻れません。</p>
+          {view.pending_questions.length > 0 && <p>未回答の質問が {view.pending_questions.length} 件あります。</p>}
+          <div className="advance-actions">
+            <button className="btn" onClick={() => setOverlay(null)}>議論に戻る</button>
+            <button className="btn btn--primary" disabled={busy} onClick={() => void runAction(endDiscussion)}>投票へ進む</button>
+          </div>
+        </>}
+        {typeof overlay === "object" && <PlayerDetails playerId={overlay.player} onFilter={(id) => {
+          setSpeaker(id);
+          setExpanded(true);
+          setOverlay(null);
+        }} onTarget={(id) => {
+          setSelection({ id, turn });
+          setExpanded(false);
+          setOverlay(null);
+        }} />}
+      </Sheet>}
+    </main>
   );
 }

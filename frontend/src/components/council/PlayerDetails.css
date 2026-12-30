@@ -1,0 +1,113 @@
+.player-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  text-align: left;
+  color: #f5eee1;
+  overflow-wrap: anywhere;
+  font-size: 0.925rem;
+  line-height: 1.6;
+}
+
+.player-details__profile {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.player-details .player-details__portrait {
+  display: block;
+  flex: none;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 1px solid #dfbd7b;
+  box-shadow: 0 0 0 3px #dfbd7b26;
+}
+
+.player-details h3 {
+  font: 600 1.25rem/1.4 "Yu Mincho", "Hiragino Mincho ProN", serif;
+  margin: 0 0 4px;
+}
+
+.player-details h4 {
+  font-size: 0.9rem;
+  letter-spacing: 0.08em;
+  margin: 0 0 7px;
+}
+
+.player-details h4,
+.player-details__profile span {
+  color: #f2d9a5;
+}
+
+.player-details section {
+  border-top: 1px solid #d2ad6538;
+  padding-top: 12px;
+}
+
+.player-details p {
+  margin: 3px 0;
+}
+
+.player-details__quote {
+  border-left: 2px solid #d7b06c;
+  padding-left: 12px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.player-details__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.player-details__buttons button {
+  flex: 1 1 auto;
+  padding: 7px;
+  min-height: 42px;
+  border-radius: 7px;
+  background: #20334ba6;
+  border: 1px solid #afa58b66;
+  color: #ede7d9;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.player-details__buttons button:hover {
+  border-color: #f3d599;
+}
+
+.player-details__buttons .player-details__target,
+.player-details__buttons button[aria-pressed="true"] {
+  background: linear-gradient(#f7dfab, #d7b273);
+  color: #241b0e;
+  font-weight: bold;
+}
+
+.player-details textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid #b4bec63d;
+  border-radius: 7px;
+  background: #050b16a6;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: inherit;
+  resize: vertical;
+}
+
+.player-details textarea::placeholder,
+.player-details small {
+  color: #bccbdd;
+}
+
+.player-details__vote + .player-details__vote {
+  margin-top: 10px;
+}

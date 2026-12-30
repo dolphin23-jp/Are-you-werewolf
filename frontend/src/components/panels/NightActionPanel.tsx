@@ -1,19 +1,16 @@
 import { useState } from "react";
 import { resolveNight, submitNightAction } from "../../api/client";
 import { useGameStore } from "../../state/gameStore";
+import { targetAction, useSelectedTarget, type TargetProps } from "../council/targetAction";
 
-const ACTION_LABELS: Record<string, string> = {
-  divine: "占う",
-  guard: "護衛する",
-  attack: "襲撃する",
-};
-
-export function NightActionPanel() {
+export function NightActionPanel({ selection }: TargetProps = {}) {
   const view = useGameStore((s) => s.view);
   const sessionId = useGameStore((s) => s.sessionId);
   const refreshView = useGameStore((s) => s.refreshView);
   const setError = useGameStore((s) => s.setError);
-  const [target, setTarget] = useState("");
+  const action = view ? targetAction(view) : null;
+  const turnKey = view ? `${view.day}:${view.phase}` : null;
+  const [target, setTarget] = useSelectedTarget(action, turnKey, selection);
   const [submitting, setSubmitting] = useState(false);
 
   if (!view || !sessionId || view.phase !== "night") return null;
@@ -27,15 +24,9 @@ export function NightActionPanel() {
     );
   }
 
-  const role = view.your_role;
-  let actionType: "divine" | "guard" | "attack" | null = null;
-  if (role === "seer") actionType = "divine";
-  else if (role === "hunter" && view.day > 0) actionType = "guard";
-  else if (role === "werewolf" && view.day > 0 && view.is_alpha_wolf) actionType = "attack";
-
-  if (actionType === null) {
+  if (!action || action.kind === "vote") {
     const waitingMessage =
-      role === "werewolf"
+      view.your_role === "werewolf"
         ? "アルファ人狼が襲撃先を決めています。人狼チャットで相談しましょう。"
         : "夜が更けています。AIたちが行動中です...";
     return (
@@ -45,15 +36,9 @@ export function NightActionPanel() {
     );
   }
 
-  const excludeIds =
-    actionType === "attack"
-      ? new Set([view.your_player_id, ...view.allies])
-      : new Set([view.your_player_id]);
-  if (actionType === "divine" && view.first_victim_id) excludeIds.add(view.first_victim_id);
-  const candidates = view.players.filter((p) => p.alive && !excludeIds.has(p.player_id));
-
+  const actionType = action.kind;
   const handleSubmit = async () => {
-    if (!target || !actionType) return;
+    if (!target) return;
     setSubmitting(true);
     try {
       await submitNightAction(sessionId, actionType, target);
@@ -80,10 +65,10 @@ export function NightActionPanel() {
 
   return (
     <div className="panel night-action-panel">
-      <h3>夜の行動: {ACTION_LABELS[actionType]}</h3>
-      <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={submitting}>
+      <h3>夜の行動: {action.label}</h3>
+      <select aria-label="夜の行動の対象" value={target} onChange={(e) => setTarget(e.target.value)} disabled={submitting}>
         <option value="">対象を選択...</option>
-        {candidates.map((p) => (
+        {action.candidates.map((p) => (
           <option key={p.player_id} value={p.player_id}>
             {p.name}
           </option>
@@ -91,7 +76,7 @@ export function NightActionPanel() {
       </select>
       <div className="night-action-panel__actions">
         <button className="btn btn--primary" disabled={!target || submitting} onClick={() => void handleSubmit()}>
-          {ACTION_LABELS[actionType]}
+          {action.label}
         </button>
         {actionType === "divine" && view.day === 0 && (
           <button className="btn" disabled={submitting} onClick={() => void handleSkip()}>

@@ -1,0 +1,16 @@
+.portrait {
+  display: inline-block;
+  flex-shrink: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background-color: #241c1d;
+  background-repeat: no-repeat;
+}
+.portrait--self {
+  background-image: url('/council/traveler.webp');
+  background-size: cover;
+}
+.portrait--villager {
+  background-image: url('/council/villagers.webp');
+  background-size: 400% 400%;
+}

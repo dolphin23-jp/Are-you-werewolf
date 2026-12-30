@@ -1,8 +1,10 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { controlDiscussion, passDiscussionTurn, sendChat } from "../../api/client";
 import type { ChatChannel, ChatMessage } from "../../api/types";
 import { useGameStore } from "../../state/gameStore";
 import { TypingIndicator } from "../common/TypingIndicator";
+import { Portrait } from "../council/Portrait";
+import "./chatDock.css";
 
 const MESSAGE_REFERENCE_RE = /(【m\d+(?:への回答)?】|\[m\d+\]|m\d+)/g;
 
@@ -18,7 +20,17 @@ function MessageBody({ content, onReference }: { content: string; onReference: (
   });
 }
 
-export function ChatPanel() {
+interface ChatPanelProps {
+  expanded?: boolean;
+  onExpand?: (open: boolean) => void;
+  focusMessage?: { id: string };
+  onInspect?: (id: string) => void;
+}
+
+const CHANNEL_NAMES = { public: "全体", wolf: "人狼", freemason: "共有者" };
+const EMPTY_DRAFT = { text: "", replies: [] as ChatMessage[] };
+
+export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }: ChatPanelProps) {
   const view = useGameStore((s) => s.view);
   const sessionId = useGameStore((s) => s.sessionId);
   const playerNames = useGameStore((s) => s.playerNames);
@@ -29,49 +41,95 @@ export function ChatPanel() {
 
   const [tab, setTab] = useState<ChatChannel>("public");
   const [selectedDay, setSelectedDay] = useState<number | "all">("all");
-  const [draft, setDraft] = useState("");
+  // A jump from a private conversation to a public speech bubble must never
+  // carry either the text or a private quote into the public composer.
+  const [drafts, setDrafts] = useState<Partial<Record<ChatChannel, typeof EMPTY_DRAFT>>>({});
+  const { text: draft, replies: replyingTo } = drafts[tab] ?? EMPTY_DRAFT;
+  const updateDraft = (changes: Partial<typeof EMPTY_DRAFT>) => {
+    setDrafts((all) => ({ ...all, [tab]: { ...(all[tab] ?? EMPTY_DRAFT), ...changes } }));
+  };
   const [sending, setSending] = useState(false);
   const [passing, setPassing] = useState(false);
   const [controlling, setControlling] = useState(false);
-  const [replyingTo, setReplyingTo] = useState<ChatMessage[]>([]);
+  const [jump, setJump] = useState<{ id: string }>();
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [newMessageCount, setNewMessageCount] = useState(0);
-  const [waitRemaining, setWaitRemaining] = useState(0);
+  const awaiting = view?.phase === "discussion" && view.awaiting_your_speech;
+  const waitToken = view?.speech_wait_token ?? null;
+  const seconds = view?.speech_wait_remaining_seconds ?? 0;
+  const [countdown, setCountdown] = useState({ token: waitToken, seconds });
+  const waitRemaining = countdown.token === waitToken ? countdown.seconds : seconds;
   const chatLogRef = useRef<HTMLDivElement>(null);
   const previousMessageCount = useRef(0);
+  const followLatest = useRef(true);
   const autoPassedToken = useRef<string | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!selectedSpeakerId) return;
+    setTab("public");
+    setSelectedDay("all");
+  }, [selectedSpeakerId]);
+
+  useLayoutEffect(() => {
+    if (!focusMessage) return;
+    setTab("public");
+    setSelectedSpeakerId(null);
+    setSelectedDay("all");
+    setJump(focusMessage);
+  }, [focusMessage, setSelectedSpeakerId]);
+
+  useLayoutEffect(() => {
+    previousMessageCount.current = 0;
+    followLatest.current = true;
+    setNewMessageCount(0);
+  }, [tab, selectedDay, selectedSpeakerId, expanded]);
+
+  useLayoutEffect(() => {
     const log = chatLogRef.current;
     if (!log || !view) return;
-    const count = view.public_chat.length + view.private_chat.length;
+    const count = tab === "public" ? view.public_chat.length : view.private_chat.length;
     const added = Math.max(0, count - previousMessageCount.current);
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-    if (nearBottom || previousMessageCount.current === 0) {
-      log.scrollTo?.({ top: log.scrollHeight, behavior: "smooth" });
+    previousMessageCount.current = count;
+    if (jump) {
+      const element = document.getElementById(`chat-${jump.id}`);
+      if (element && log.contains(element)) {
+        element.scrollIntoView?.({ block: "center" });
+        followLatest.current = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+        setHighlightedId(jump.id);
+      }
+      setJump(undefined);
+      return;
+    }
+    if (added === 0) return;
+    if (followLatest.current) {
+      log.scrollTo?.({ top: log.scrollHeight });
       setNewMessageCount(0);
-    } else if (added > 0) {
+    } else if (selectedDay === "all" && !selectedSpeakerId) {
       setNewMessageCount((current) => current + added);
     }
-    previousMessageCount.current = count;
-  }, [view]);
+  }, [expanded, tab, selectedDay, selectedSpeakerId, jump, view]);
 
   useEffect(() => {
-    setWaitRemaining(view?.speech_wait_remaining_seconds ?? 0);
-    if (!view?.awaiting_your_speech) return;
+    if (!highlightedId) return;
+    const timer = window.setTimeout(() => setHighlightedId(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [highlightedId, jump]);
+
+  useEffect(() => {
+    setCountdown({ token: waitToken, seconds });
+    if (!awaiting) return;
     const timer = window.setInterval(
-      () => setWaitRemaining((remaining) => Math.max(0, remaining - 1)),
+      () => setCountdown((current) => ({ ...current, seconds: Math.max(0, current.seconds - 1) })),
       1000,
     );
     return () => window.clearInterval(timer);
-  }, [view?.awaiting_your_speech, view?.speech_wait_remaining_seconds]);
+  }, [awaiting, waitToken, seconds]);
 
   // Auto-pass at most once per wait. Keying off the server's token rather than a
   // boolean matters because the 2.5s poll re-runs this effect: a wait that stays at
   // zero would otherwise fire a pass request on every single poll.
-  const waitToken = view?.speech_wait_token ?? null;
   useEffect(() => {
-    if (!view?.awaiting_your_speech || view.discussion_paused || waitRemaining > 0 || !sessionId) return;
+    if (!awaiting || view.discussion_paused || waitRemaining > 0 || !sessionId) return;
     if (waitToken === null || autoPassedToken.current === waitToken) return;
     autoPassedToken.current = waitToken;
     void passDiscussionTurn(sessionId)
@@ -79,13 +137,14 @@ export function ChatPanel() {
       .catch((error: unknown) => {
         setError(error instanceof Error ? error.message : "パスに失敗しました");
       });
-  }, [refreshView, sessionId, setError, view?.awaiting_your_speech, view?.discussion_paused, waitRemaining, waitToken]);
+  }, [refreshView, sessionId, setError, awaiting, view?.discussion_paused, waitRemaining, waitToken]);
 
   if (!view || !sessionId) return null;
 
   const isAlive = view.players.find((p) => p.player_id === view.your_player_id)?.alive ?? false;
   const canUseWolfChat = view.your_role === "werewolf";
   const canUseFreemasonChat = view.your_role === "freemason";
+  const multipleChannels = canUseWolfChat || canUseFreemasonChat;
   const canSendPublic = isAlive && view.phase === "discussion";
   const canSendPrivate =
     isAlive && (tab === "wolf" ? canUseWolfChat : tab === "freemason" ? canUseFreemasonChat : false);
@@ -144,8 +203,7 @@ export function ChatPanel() {
         replyingTo[0]?.content.slice(0, 160),
         replyingTo.slice(1).map((message) => message.message_id),
       );
-      setDraft("");
-      setReplyingTo([]);
+      updateDraft(EMPTY_DRAFT);
       await refreshView();
     } catch (e) {
       setError(e instanceof Error ? e.message : "発言に失敗しました");
@@ -155,23 +213,26 @@ export function ChatPanel() {
   };
 
   const jumpToMessage = (messageId: string) => {
-    const element = document.getElementById(`chat-${messageId}`);
-    element?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-    setHighlightedId(messageId);
-    window.setTimeout(() => setHighlightedId(null), 1600);
+    if (!messages.some((m) => m.message_id === messageId)) {
+      if (!channelMessages.some((m) => m.message_id === messageId)) return;
+      setSelectedSpeakerId(null);
+      setSelectedDay("all");
+    }
+    setJump({ id: messageId });
   };
 
   const selectReply = (message: ChatMessage) => {
-    setReplyingTo([message]);
+    updateDraft({ replies: [message] });
     jumpToMessage(message.message_id);
   };
 
   const toggleQuestionReply = (message: ChatMessage) => {
-    setReplyingTo((current) =>
-      current.some((item) => item.message_id === message.message_id)
-        ? current.filter((item) => item.message_id !== message.message_id)
-        : [...current, message],
-    );
+    const selected = replyingTo.some((item) => item.message_id === message.message_id);
+    updateDraft({
+      replies: selected
+        ? replyingTo.filter((item) => item.message_id !== message.message_id)
+        : [...replyingTo, message],
+    });
   };
 
   // Passing has its own in-flight flag: sharing `sending` made a pass disable the
@@ -202,26 +263,37 @@ export function ChatPanel() {
     }
   };
 
-  return (
-    <div className="panel chat-panel">
+  const changeChannel = (channel: ChatChannel) => {
+    setTab(channel);
+    setSelectedDay("all");
+    setSelectedSpeakerId(null);
+  };
+  const latest = channelMessages.at(-1);
+  const waiting = awaiting && !view.discussion_paused;
+  const channel = CHANNEL_NAMES[tab];
+  const privateChat = tab !== "public";
+
+  const expandedLog = expanded && (
+    <>
       <div className="chat-panel__tabs">
-        <button
-          className={tab === "public" ? "tab tab--active" : "tab"}
-          onClick={() => setTab("public")}
-        >
-          全体チャット
-        </button>
-        {canUseWolfChat && (
-          <button className={tab === "wolf" ? "tab tab--active" : "tab"} onClick={() => setTab("wolf")}>
-            人狼チャット
-          </button>
-        )}
-        {canUseFreemasonChat && (
-          <button
-            className={tab === "freemason" ? "tab tab--active" : "tab"}
-            onClick={() => setTab("freemason")}
-          >
-            共有者チャット
+        {(["public", "wolf", "freemason"] as const).map((id) => {
+          if ((id === "wolf" && !canUseWolfChat) || (id === "freemason" && !canUseFreemasonChat)) return null;
+          return (
+            <button
+              key={id}
+              className={tab === id ? "tab tab--active" : "tab"}
+              aria-pressed={tab === id}
+              onClick={() => changeChannel(id)}
+            >
+              {CHANNEL_NAMES[id]}チャット
+            </button>
+          );
+        })}
+        {onExpand && (
+          <button type="button" className="chat-dock__collapse" aria-label="チャットを閉じる" aria-expanded onClick={() => onExpand(false)}>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="m4 7 6 6 6-6" />
+            </svg>
           </button>
         )}
       </div>
@@ -246,7 +318,8 @@ export function ChatPanel() {
         ref={chatLogRef}
         onScroll={(event) => {
           const element = event.currentTarget;
-          if (element.scrollHeight - element.scrollTop - element.clientHeight < 80) {
+          followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+          if (followLatest.current) {
             setNewMessageCount(0);
           }
         }}
@@ -273,7 +346,7 @@ export function ChatPanel() {
             : undefined;
           // A quote visually starts a new conversational unit. Keeping the author on
           // that line prevents a consecutive post from looking like somebody else's.
-          const grouped = index > 0 && messages[index - 1].author_id === m.author_id && !m.reply_to;
+          const grouped = index > 0 && messages[index - 1].author_id === m.author_id && messages[index - 1].day === m.day && !m.reply_to;
           const showDay = selectedDay === "all" && (index === 0 || messages[index - 1].day !== m.day);
           return (
             <Fragment key={m.message_id}>
@@ -291,8 +364,9 @@ export function ChatPanel() {
                   {!grouped && (
                     <button
                       className={nameClass(m.author_id)}
-                      onClick={() => setSelectedSpeakerId(m.author_id)}
+                      onClick={() => onInspect ? onInspect(m.author_id) : setSelectedSpeakerId(m.author_id)}
                     >
+                      <Portrait playerId={m.author_id} className="chat-dock__portrait" />
                       {playerNames[m.author_id] ?? m.author_id}
                     </button>
                   )}
@@ -342,8 +416,8 @@ export function ChatPanel() {
             </p>
           ))}
         {tab === "public" && visibleVotes.length > 0 && (
-          <section className="vote-history">
-            <h4>投票記録</h4>
+          <details className="vote-history">
+            <summary>投票記録</summary>
             {voteGroups.map((group) => (
               <div key={`${group.day}-${group.round}`} className="vote-history__round">
                 <strong>{group.day}日目 R{group.round}</strong>
@@ -352,7 +426,7 @@ export function ChatPanel() {
                 ))}
               </div>
             ))}
-          </section>
+          </details>
         )}
       </div>
 
@@ -362,7 +436,8 @@ export function ChatPanel() {
           type="button"
           onClick={() => {
             const log = chatLogRef.current;
-            log?.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+            log?.scrollTo?.({ top: log.scrollHeight });
+            followLatest.current = true;
             setNewMessageCount(0);
           }}
         >
@@ -393,12 +468,12 @@ export function ChatPanel() {
         {/* Shown to living players too: while a round is segmented and paced, the
             log can sit still for a while, and "how far along is this day" is the
             question that answers. It was previously visible only after you died. */}
-        {view.discussion_progress.total > 0 && (
+        {view.phase === "discussion" && view.discussion_progress.total > 0 && (
           <small className="discussion-progress">
             AI議論進行: {view.discussion_progress.spoken}/{view.discussion_progress.total}
           </small>
         )}
-        {view.awaiting_your_speech && !view.discussion_paused && (
+        {waiting && (
           <div className="speech-waiting">
             <strong>あなたの発言を待っています（残り {waitRemaining} 秒）</strong>
             <button className="btn" type="button" disabled={passing} onClick={() => void handlePass()}>
@@ -406,7 +481,7 @@ export function ChatPanel() {
             </button>
           </div>
         )}
-        {view.pending_questions.length > 0 && (
+        {!privateChat && view.phase === "discussion" && view.pending_questions.length > 0 && (
           <div className="pending-questions">
             <strong>あなたへの未回答質問</strong>
             {view.pending_questions.map((question) => {
@@ -433,32 +508,73 @@ export function ChatPanel() {
         {(view.typing_player_ids ?? []).length > 0 && (
           <TypingIndicator label={`${(view.typing_player_ids ?? []).map((id) => playerNames[id] ?? id).join("、")}が書き込み中…`} />
         )}
-        <div className="chat-composer">
-        {replyingTo.length > 0 && (
-          <div className="reply-preview">
-            <span>返信先 {replyingTo.map((message) => `[${message.message_id}] ${playerNames[message.author_id] ?? message.author_id}`).join("、")}</span>
-            <button type="button" onClick={() => setReplyingTo([])} aria-label="返信をキャンセル">×</button>
-          </div>
-        )}
-        <div className="chat-composer__row"><textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-              e.preventDefault();
-              void handleSend();
-            }
-          }}
-          disabled={!canSend || sending}
-          maxLength={1500}
-          placeholder={canSend ? "発言を入力..." : "現在は発言できません"}
-        />
-        <button className="btn" disabled={!canSend || sending || !draft.trim()} onClick={() => void handleSend()}>
-          送信
-        </button>
-        </div>
-        </div>
       </div>
+    </>
+  );
+
+  return (
+    <div className={`panel chat-panel chat-dock ${expanded ? "chat-dock--open" : "chat-dock--compact"}`} data-channel={tab}>
+      {!expanded && (
+        <button
+          className="chat-dock__bar"
+          type="button"
+          aria-label={`${channel}チャットを広げる`}
+          aria-expanded={false}
+          aria-describedby="chat-preview"
+          onClick={() => {
+            changeChannel(tab);
+            onExpand?.(true);
+          }}
+        >
+          <span className="chat-dock__channel">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+              {privateChat ? <path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3" />
+                : <path d="M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6" />}
+            </svg>
+            {multipleChannels ? channel : "チャット"}
+          </span>
+          <span id="chat-preview" className="chat-dock__preview">
+            {latest ? <><b>{playerNames[latest.author_id] ?? latest.author_id}</b> {latest.content}</> : "まだ発言はありません"}
+          </span>
+          {view.phase === "discussion" && view.discussion_paused && <span className="chat-dock__alert">一時停止中</span>}
+          {waiting && <span className="chat-dock__alert" role="status">あなたの番 {waitRemaining}秒</span>}
+          {view.phase === "discussion" && view.pending_questions.length > 0 && <span className="chat-dock__alert">質問 {view.pending_questions.length}</span>}
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+            <path d="m4 13 6-6 6 6" />
+          </svg>
+        </button>
+      )}
+      {expandedLog}
+      {(canSend || expanded) && (
+        <div className="chat-composer">
+          {replyingTo.length > 0 && (
+            <div className="reply-preview">
+              <span>返信先 {replyingTo.map((message) => `[${message.message_id}] ${playerNames[message.author_id] ?? message.author_id}`).join("、")}</span>
+              <button type="button" onClick={() => updateDraft({ replies: [] })} aria-label="返信をキャンセル">×</button>
+            </div>
+          )}
+          <div className="chat-composer__row">
+            <textarea
+              value={draft}
+              rows={expanded ? 2 : 1}
+              aria-label={`${channel}チャットへの発言`}
+              onChange={(e) => updateDraft({ text: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              disabled={!canSend || sending}
+              maxLength={1500}
+              placeholder={!canSend ? "現在は発言できません" : privateChat ? `${channel}だけに発言…` : "発言を入力..."}
+            />
+            <button className="btn" disabled={!canSend || sending || !draft.trim()} onClick={() => void handleSend()}>
+              {multipleChannels ? `${channel}に送信` : "送信"}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

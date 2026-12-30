@@ -1,11 +1,14 @@
 import { ROLE_LABELS } from "../../api/types";
 import { useGameStore } from "../../state/gameStore";
 
-export function COPanel() {
+export function COPanel({ onMessage }: { onMessage: (id: string) => void }) {
   const view = useGameStore((s) => s.view);
   const playerNames = useGameStore((s) => s.playerNames);
 
   if (!view) return null;
+
+  const link = (id?: string) => id && view.public_chat.some((m) => m.message_id === id) &&
+    <button type="button" className="source-link" onClick={() => onMessage(id)}>発言へ ↗</button>;
 
   return (
     <div className="panel co-panel">
@@ -15,7 +18,7 @@ export function COPanel() {
         <ul>
           {view.co_declarations.map((c, i) => (
             <li key={i}>
-              {playerNames[c.player_id] ?? c.player_id}: {ROLE_LABELS[c.claimed_role]}CO
+              {playerNames[c.player_id] ?? c.player_id}: {ROLE_LABELS[c.claimed_role]}CO {link(c.source_message_id)}
             </li>
           ))}
         </ul>
@@ -28,7 +31,7 @@ export function COPanel() {
           <ul>
             {(view.public_result_claims ?? []).map((claim, index) => (
               <li key={`${claim.claimant_id}-${claim.target_id}-${claim.day}-${index}`}>
-                {claim.day}日目 {playerNames[claim.claimant_id] ?? claim.claimant_id}（{claim.result_type === "seer" ? "占い" : "霊媒"}）→ {playerNames[claim.target_id] ?? claim.target_id}：{claim.is_werewolf ? "黒" : "白"}
+                {claim.day}日目 {playerNames[claim.claimant_id] ?? claim.claimant_id}（{claim.result_type === "seer" ? "占い" : "霊媒"}）→ {playerNames[claim.target_id] ?? claim.target_id}：{claim.is_werewolf ? "黒" : "白"} {link(claim.source_message_id)}
               </li>
             ))}
           </ul>
