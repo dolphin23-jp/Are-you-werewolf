@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import product
-from math import exp
+from math import exp, log
 from typing import TYPE_CHECKING
 
+from app.ai.board_signals import cut_signals, proposals, signals
+from app.ai.board_weights import CUT_LOGIT, WOLF_LOGITS
 from app.ai.progression_counts import BOARDS, FIRST_CUT
 from app.ai.reasoning.belief.state import PlayerBeliefState, tiebreak
 from app.ai.reasoning.belief.traits import CognitiveTraits
@@ -75,23 +77,63 @@ def estimate(
         return None
     total = sum(x[0] for x in worlds)
     fox = sum(x[0] for x in worlds if x[2]) / total
-    # Select a coherent scenario, including when the marginal modes are incompatible.
-    pick = max(worlds, key=lambda x: (x[2] == int(fox >= 0.5), x[0]))
+    # Marginalise over the unknown madman. A single modal deal can favour
+    # a wolf count merely because its madman distribution is less split.
+    candidates = [x for x in worlds if x[2] == int(fox >= 0.5)]
+    features = signals(state)
+    # Personal credibility replaces the unweighted count of medium blacks.
+    features = (*features[:7], sum(black.values()), *features[8:])
+    logits = [0.0] + [
+        sum(a * b for a, b in zip(coef, features, strict=True)) for coef in WOLF_LOGITS
+    ]
+
+    def wolf_rank(wolves: int) -> float:
+        mass = sum(x[0] for x in candidates if x[1] == wolves)
+        return (
+            0.75 * logits[wolves - 1]
+            + 0.25 * log(mass)
+            + 0.42 * (traits.risk_aversion - 1) * wolves
+        )
+
+    preferred = max({x[1] for x in candidates}, key=wolf_rank)
+    # Endgame samples are sparse. Prefer the feasible joint deal over extrapolation.
+    if n <= 6:
+        preferred = max(candidates, key=lambda x: x[0])[1]
+    pick = max((x for x in candidates if x[1] == preferred), key=lambda x: x[0])
     _, w, f, c, h = pick
     ropes = (n - 1) // 2
     return Outlook(w, f, c, fox, ropes, ropes - max(x[1] + x[2] + x[3] for x in worlds), h)
 
 
-def cut_now(day: int, count: int, margin: int, traits: CognitiveTraits, first: bool) -> bool:
+def cut_now(
+    day: int,
+    count: int,
+    margin: int,
+    traits: CognitiveTraits,
+    first: bool,
+    *,
+    state: GameState | None = None,
+    trust_gap: float = 0,
+    advocacy: float = 0,
+) -> bool:
     if count < 2:
         return False
     if count >= 4:
         return True
-    hits, total = FIRST_CUT.get((day, count), (1, 1))
-    # Later cuts concern a new decision, not the first-cut sample.
-    pressure = hits / total if first else (0.65 if margin <= 0 else 0.35)
-    threshold = 0.45 + 0.16 * (traits.risk_aversion - 1) + 0.12 * traits.contrarianism
-    return pressure >= threshold or (margin <= 0 and day >= 3 and traits.risk_aversion <= 1)
+    if first and state is not None:
+        score = sum(a * b for a, b in zip(CUT_LOGIT, cut_signals(state), strict=True))
+        # A specific weak claimant matters more than a contest alone.
+        score += min(1.4, trust_gap) * 0.65 * traits.evidence_weight
+        score += 0.15 if margin <= 0 else -0.12 * min(margin, 2)
+        score += max(-2.5, min(2.5, advocacy)) * (0.85 + 0.5 * traits.conformity)
+        pressure = 1 / (1 + exp(-score))
+    elif first:
+        hits, total = FIRST_CUT.get((day, count), (1, 2))
+        pressure = (hits + 1) / (total + 2)
+    else:
+        pressure = 0.65 if margin <= 0 else 0.35
+    threshold = 0.50 + 0.26 * (traits.risk_aversion - 1) + 0.11 * traits.contrarianism
+    return pressure >= threshold
 
 
 def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
@@ -116,10 +158,15 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
     def possible(p: str, r: R) -> bool:
         return solver.is_possible(o.world & has_role(p, r))
 
+    calls = proposals(state, pid)
+    pro = max((calls.get(p, 0) for p in seers), default=0)
+    against = max((v for p, v in calls.items() if p not in seers), default=0)
     weak = sorted(
         (p for p in seers if p in legal),
         key=lambda p: (
-            belief.claim_trust.get(p, 0) - belief.public_suspicion_scores.get(p, 0),
+            belief.claim_trust.get(p, 0)
+            - belief.public_suspicion_scores.get(p, 0)
+            - min(2, calls.get(p, 0)) * 0.35 * t.conformity,
             tiebreak(pid, p),
         ),
     )
@@ -186,7 +233,17 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
             if o.fox_weight
             else "狐処理済み。狼狙い" + candidate(R.WEREWOLF) + "。"
         )
-    elif cut_now(state.day, len(seers), o.margin, t, first):
+    elif cut_now(
+        state.day,
+        len(seers),
+        o.margin,
+        t,
+        first,
+        state=state,
+        advocacy=pro - against,
+        trust_gap=max((belief.claim_trust.get(p, 0) for p in seers), default=0)
+        - min((belief.claim_trust.get(p, 0) for p in seers), default=0),
+    ):
         target = next(
             (p for p in weak if any(possible(p, r) for r in (R.WEREWOLF, R.FOX, R.MADMAN))), None
         )

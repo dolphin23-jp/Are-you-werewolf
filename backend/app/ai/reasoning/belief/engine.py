@@ -20,6 +20,7 @@ ledger, the solver and explicit corrections.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -58,7 +59,7 @@ from app.ai.reasoning.perspectives import Perspective
 from app.ai.reasoning.solver.backend import Certainty, has_role
 from app.ai.reasoning.solver.queries import RoleSolver
 from app.ai.reasoning.timeline import find_timeline_conflicts
-from app.engine.roles import ROLE_DEFINITIONS, RoleName
+from app.engine.roles import ROLE_DEFINITIONS, RoleName, Team
 
 # Default soft weights. Collected here rather than scattered through the
 # derivation so the whole scale can be read -- and later tuned -- in one place.
@@ -692,15 +693,39 @@ class BeliefEngine:
         self.state.execution_utility_scores = {
             pid: execution_utility(inputs, pid) for pid in players
         }
-        self.state.divine_utility_scores = {
-            pid: divine_utility(inputs, pid) for pid in players
-        }
-        self.state.guard_utility_scores = {
-            pid: guard_utility(inputs, pid) for pid in players
-        }
-        self.state.attack_utility_scores = {
-            pid: attack_utility(inputs, pid) for pid in players
-        }
+        if inputs.actor_team == Team.VILLAGE and len(players) == 17:
+            self._weigh_public_ballots(ledger)
+        self.state.divine_utility_scores = {pid: divine_utility(inputs, pid) for pid in players}
+        self.state.guard_utility_scores = {pid: guard_utility(inputs, pid) for pid in players}
+        self.state.attack_utility_scores = {pid: attack_utility(inputs, pid) for pid in players}
+
+    def _weigh_public_ballots(self, ledger: PublicFactLedger) -> None:
+        """Personal tie preferences on soft execution utility, never on hard facts."""
+        prior = ledger.votes_on(ledger.day - 1)
+        final = {v.voter_id: v.target_id for v in prior}
+        changed = {v.voter_id for v in prior if final[v.voter_id] != v.target_id}
+        counts = Counter(final.values())
+        me = self.state.player_id
+        t = self.traits
+        for pid in self._alive_ids:
+            if pid == me or self.state.private_role_certainties.get(pid) != RoleCertainty.UNKNOWN:
+                continue
+            # Own vote, other voters' support, and a late switch are distinct facts.
+            own = final.get(me) == pid
+            support = min(3, counts[pid] - int(own))
+            adjustment = 0.34 * own * t.stubbornness + 0.15 * support * t.scale_for(
+                "majority_pressure"
+            )
+            adjustment += 0.23 * (pid in changed) * (t.evidence_weight + t.contrarianism)
+            if final.get(pid) == me:
+                adjustment += 0.19 * t.emotional_susceptibility
+            # Early contested claims merit scrutiny without forcing a day-one cut.
+            kind = self._claimed_roles.get(pid)
+            if kind == RoleName.SEER and len(self._alive_ids) >= 12:
+                adjustment -= 0.65 * t.authority_bias
+            if kind == RoleName.FREEMASON:
+                adjustment -= 0.8 * t.authority_bias
+            self.state.execution_utility_scores[pid] += adjustment
 
     def _claim_trust(self, ledger: PublicFactLedger) -> dict[str, float]:
         """How much each standing role claim is worth believing, from hard facts
