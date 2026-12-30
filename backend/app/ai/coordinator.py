@@ -25,7 +25,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
-from app.ai import pack, situation, village
+from app.ai import pack, progression, situation, village
 from app.ai.call_context import calling_as
 from app.ai.co_detection import detect_claimed_role
 from app.ai.context import ContextBuilder, DaySummaryManager
@@ -825,6 +825,8 @@ class AICoordinator:
                 self.reasoning.seats[player_id].solver,
             )
             seat = self.reasoning.seats[player_id]
+            if plan := progression.guidance(state, player_id, seat):
+                memo += "\n" + plan
             note = self._conviction.note(state, player_id, seat.traits, seat.solver)
             if note:
                 memo += "\n" + note
