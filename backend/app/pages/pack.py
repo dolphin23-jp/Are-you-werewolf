@@ -18,7 +18,7 @@ def _preferences(bots: Bots, advisor: str) -> dict[str, float]:
     options = [p.player_id for p in bots.state.alive_players() if p.role != RoleName.WEREWOLF]
     if isinstance(bots, HistoryBots):
         inputs, _ = bots._assessment(advisor)
-        return {p: attack_utility(inputs, p) for p in options}
+        return {p: attack_utility(inputs, p) - bots.retry_cost(p) for p in options}
     claimed = {c.player_id for c in bots.state.co_declarations}
     return {p: float(p in claimed) for p in options}
 
@@ -31,6 +31,7 @@ def suggest_attacks(bots: Bots, human: str) -> None:
         if not wolf.alive or advisor == human:
             continue
         scores = _preferences(bots, advisor)
+        scores = {p: s for p, s in scores.items() if p not in bots.team.avoid} or scores
         # A preview must neither consume decision RNG nor log an actual attack.
         if isinstance(bots, HistoryBots):
             rng = bots._decision_rng(advisor, "attack")
@@ -58,6 +59,7 @@ def consult_pack(bots: Bots, message: ChatMessage) -> None:
     advisor = alpha if alpha in mates else mates[0]
 
     def answer(text: str) -> None:
+        bots.team.note(state.day + int(state.phase == Phase.DAWN), text)
         bots.game.chat(
             advisor, text, "wolf", reply_to=message.message_id, quote=message.content[:100]
         )
@@ -74,16 +76,29 @@ def consult_pack(bots: Bots, message: ChatMessage) -> None:
     day = state.day + (state.phase == Phase.DAWN)
     bots.pack_target = state.pack_candidates.get((day, message.author_id))
     if intent == "retract":
+        bots.team.avoid.clear()
         answer("了解、いったん白紙に戻そう。")
         return
     if intent == "avoid":
-        answer("無理に狙うのはやめよう。他に狙いたい人はいる？")
+        if target and target in _preferences(bots, advisor):
+            bots.team.avoid.add(target)
+            name = state.players[target].name
+            answer(f"{name}は回避しよう。ほかに襲える人がいればそちらを優先するよ。")
+        else:
+            answer("誰を避けたい？「名前を噛まないで」と教えて。")
         return
 
-    scores = _preferences(bots, advisor)
+    if target:
+        bots.team.avoid.discard(target)
+    scores = {p: s for p, s in _preferences(bots, advisor).items() if p not in bots.team.avoid}
     if not scores:
         return
     alternative = max(scores, key=scores.__getitem__)
+    if isinstance(bots, HistoryBots) and state.phase == Phase.NIGHT:
+        rng = bots._decision_rng(advisor, "attack")
+        alternative = max(
+            scores, key=lambda p: scores[p] + (3 if p == target else 0) + rng.uniform(-1.1, 1.1)
+        )
     other = state.players[alternative].name
     if not target:
         answer(f"私の襲撃候補は{other}。候補があれば「襲撃先：名前」で教えて。")
@@ -91,7 +106,9 @@ def consult_pack(bots: Bots, message: ChatMessage) -> None:
         answer("その相手は襲えないよ。生存中の仲間以外から選ぼう。")
     else:
         name = state.players[target].name
-        if scores[alternative] - scores[target] > 1.5:
+        if alternative != target and (
+            state.phase == Phase.NIGHT or scores[alternative] - scores[target] > 1.5
+        ):
             claims = {c.player_id: c.claimed_role for c in state.co_declarations}
             claim = claims.get(alternative)
             if claim:

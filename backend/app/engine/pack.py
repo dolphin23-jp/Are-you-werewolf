@@ -17,6 +17,12 @@ def pack_intent(state: GameState, message: ChatMessage) -> tuple[Intent, str | N
     text = re.sub(r"\s+", "", message.content)
     if re.fullmatch(r"(?:襲撃先?|噛み先?|提案)(?:の提案)?(?:を)?撤回(?:します)?[。！!]*", text):
         return "retract", None
+    if state.day > 0 and state.phase == Phase.NIGHT:
+        for pid, seat in state.players.items():
+            if pid != message.author_id and re.fullmatch(
+                re.escape(seat.name) + r"(?:にしよう|でいこう|に賛成)[。！!]*", text
+            ):
+                return "suggest", pid
     if not re.search("襲|噛|かみ先|かもう", text):
         return "other", None
     target = next(
@@ -26,7 +32,7 @@ def pack_intent(state: GameState, message: ChatMessage) -> tuple[Intent, str | N
             if pid != message.author_id
             and re.search(
                 rf"(?:襲撃(?:候補|先)?|噛み先)(?:は|に|[:：]){re.escape(player.name)}"
-                rf"|{re.escape(player.name)}(?:さん)?(?:を|に|から)?(?:襲|噛|かもう)",
+                rf"|{re.escape(player.name)}(?:さん)?(?:を|に|から|は)?(?:襲|噛|かもう)",
                 text,
             )
         ),

@@ -102,6 +102,17 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
   // carry either the text or a private quote into the public composer.
   const [keptDraft, setKeptDraft] = useState<string>();
   const [drafts, setDrafts] = useState<Partial<Record<ChatChannel, typeof EMPTY_DRAFT>>>({});
+  // A proposal is scoped to its night. Preserve ordinary private conversation.
+  const draftDay = useRef(today);
+  useLayoutEffect(() => {
+    if (draftDay.current === today) return;
+    draftDay.current = today;
+    setKeptDraft(undefined);
+    setDrafts(prev => {
+      if (!prev.wolf || !/襲撃先|襲おう|を襲う|噛み先|噛もう|噛む|噛まないで|かみ先|かもう|にしよう[。！]?$|でいこう[。！]?$|に賛成[。！]?$/.test(prev.wolf.text)) return prev;
+      return { ...prev, wolf: EMPTY_DRAFT };
+    });
+  }, [today]);
   const { text: draft, replies: replyingTo } = drafts[tab] ?? EMPTY_DRAFT;
   const updateDraft = (changes: Partial<typeof EMPTY_DRAFT>) => {
     if (tab === "wolf") setKeptDraft(undefined);

@@ -87,7 +87,8 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks, i
             const { player_id: id, name, alive } = player;
             const me = id === view.your_player_id;
             const team = crew(view, id);
-            const intelText = [team && (me ? "あなた" : "仲間") + "・" + team,
+            const waiting = view.outgoing_questions?.filter(q => q.target === id).length;
+            const intelText = [!!waiting && "返信待ち " + waiting + "件", team && (me ? "あなた" : "仲間") + "・" + team,
               ...[...intel.personal, ...intel.reports].filter(row => row.target === id).map(intel.describe),
             ].filter(Boolean).join(" ／ ");
             const justDied = !alive && player.death_day === view.day &&
@@ -114,6 +115,7 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks, i
                   {team && <b aria-hidden="true">{team === "アルファ" ? "α" : team === "相方" ? "共" : "狼"}</b>}
                   {name}
                 </span>
+                {!!waiting && <span className="seat-wait" aria-hidden="true">?{waiting > 1 && waiting}</span>}
                 <SeatIntel id={id} intel={intel} />
                 {!alive ? <span className="seat-status" aria-label={deathLabel(player)}>{deathBadge(player)}</span>
                   : typing ? <span className="seat-status typing" title="入力中" aria-hidden="true"><i /><i /><i /></span>

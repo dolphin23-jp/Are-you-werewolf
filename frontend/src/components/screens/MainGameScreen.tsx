@@ -9,6 +9,7 @@ import { Relationships } from "../council/Relationships";
 import { displayDay as dayNumber } from "../council/publicDay";
 import { actionName, tableIntel } from "../council/intelRecords";
 import { Lock, Outcome, TableRibbon, TableRecords } from "../council/TableIntel";
+import { Strategy } from "../council/Strategy";
 import { RoundTable } from "../council/RoundTable";
 import { PlayerDetails } from "../council/PlayerDetails";
 import { Sheet } from "../council/Sheet";
@@ -21,7 +22,7 @@ import { DebugPanel } from "../panels/DebugPanel";
 import { GameOverScreen } from "./GameOverScreen";
 import { useGameStore } from "../../state/gameStore";
 
-type Overlay = "intel" | "tally" | "morning" | "role" | "advance" | { player: string };
+type Overlay = "strategy" | "intel" | "tally" | "morning" | "role" | "advance" | { player: string };
 
 function announcement(view: GameView) {
   const morning = view.phase === "dawn";
@@ -168,7 +169,7 @@ export function MainGameScreen() {
             </button>}
           </div>
         </header>
-        <TableRibbon view={view} intel={intel} onInspect={inspect} onOpen={() => setOverlay("intel")} />
+        <TableRibbon onStrategy={() => setOverlay("strategy")} onQuestion={openMessage} view={view} intel={intel} onInspect={inspect} onOpen={() => setOverlay("intel")} />
       </div>
       <div className="council-alerts">
         <AiBudgetNotice exhausted={view.ai_budget_exhausted} costUsd={view.ai_cost_usd} />
@@ -221,10 +222,11 @@ export function MainGameScreen() {
           focusMessage={focusMessage} onInspect={inspect} />
       </div>
       {overlay && <Sheet key={typeof overlay === "string" ? overlay : overlay.player} title={
-        overlay === "intel" ? "円卓の記録" : overlay === "tally" ? `${day}日目の投票結果` :
+        overlay === "strategy" ? "仲間の作戦ボード" : overlay === "intel" ? "円卓の記録" : overlay === "tally" ? `${day}日目の投票結果` :
         overlay === "morning" ? "朝のまとめ" : overlay === "role" ? "あなたの役職・夜の記録" :
           overlay === "advance" ? "議論を終了しますか？" : "参加者の記録"
       } onDismiss={() => setOverlay(null)}>
+        {overlay === "strategy" && <Strategy view={view} onChat={() => openPrivate()} />}
         {overlay === "intel" && <TableRecords view={view} intel={intel} onInspect={inspect} onMessage={openMessage} />}
         {overlay === "tally" && <VoteBreakdown view={view} />}
         {overlay === "role" && <RolePanel />}
@@ -235,6 +237,7 @@ export function MainGameScreen() {
         {overlay === "advance" && phase === "discussion" && <>
           <p>投票に進むと、今日の議論には戻れません。</p>
           {view.pending_questions.length > 0 && <p>未回答の質問が {view.pending_questions.length} 件あります。</p>}
+          {!!view.outgoing_questions?.length && <p>仲間を含む参加者からの返信を{view.outgoing_questions.length}件待っています。投票に進むと返信は届きません。</p>}
           <div className="advance-actions">
             <button className="btn" onClick={() => setOverlay(null)}>議論に戻る</button>
             <button className="btn btn--primary" disabled={busy} onClick={() => void runAction(endDiscussion)}>投票へ進む</button>

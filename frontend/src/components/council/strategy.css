@@ -1,0 +1,18 @@
+.intel-bar .strategy-open,.intel-bar .question-wait { color:#a9f1e0; background:#15434288; padding-inline:8px; border-right:1px solid #78baa855; }
+.seat-wait { position:absolute; right:-4px; top:0; z-index:2; padding:1px 5px; font:bold 12px/1.4 system-ui; color:#181125; background:#ffe3a5; border-radius:12px; box-shadow:0 1px 4px black; }
+.seat:has(.seat-status) .seat-wait { top:18px; }
+.strategy { --team:#9eead9; font:14px/1.6 system-ui; overflow-wrap:anywhere; }
+.strategy[data-pack=true] { --team:#ffb199; }
+.strategy-head { display:flex; justify-content:space-between; align-items:center; }
+.strategy h3 { color:var(--gold); font-size:15px; margin:14px 0 6px; }
+.strategy strong,.strategy [role=status] { color:var(--team); }
+.strategy p { margin:5px 0; }
+.strategy section,.strategy dl { margin:10px 0; background:#07101b99; border:1px solid #9fbdd733; border-radius:10px; padding:10px 14px; }
+.strategy section h3 { margin-top:0; }
+.strategy dl { display:grid; grid-template-columns:1fr 2fr; }
+.strategy dt { color:var(--text-dim); }
+.strategy dd { margin:0; }
+.strategy button,.strategy select { cursor:pointer; padding:7px 10px; border:1px solid #ac956855; background:#202d41; border-radius:8px; color:var(--text); margin:3px 4px 3px 0; min-height:39px; font:inherit; }
+.strategy select { width:100%; font-size:16px; }
+.strategy button:disabled { opacity:.5; cursor:default; }
+.strategy button:not(:disabled):hover { border-color:var(--team); color:var(--team); }

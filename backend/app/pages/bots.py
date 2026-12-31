@@ -8,12 +8,15 @@ from collections import Counter
 from app.engine.game import GameController
 from app.engine.roles import RoleName as Role
 from app.engine.state import ChatChannel, ChatMessage, DeathCause
+from app.pages.counsel import Counsel
 from app.pages.phrases import PhraseBook
 
 
 class Bots:
     def __init__(self, game: GameController, seed: int | None = None):
         self.game = game
+        self.team = Counsel(game)
+        self.followups: dict[tuple[int, str], str] = {}
         self.book: PhraseBook | None = None
         self.pack_target: str | None = None
         self.state = game.state
@@ -81,7 +84,8 @@ class Bots:
             return
         targets = [p for p in self.state.alive_ids() if self._role(p) != Role.WEREWOLF]
         claims = {c.player_id: c.claimed_role for c in self.state.co_declarations}
-        target = self._night_target(pid, "attack", targets, claims)
+        allowed = [p for p in targets if p not in self.team.avoid]
+        target = self._night_target(pid, "attack", allowed or targets, claims)
         # Do not overwrite an earlier candidate with the final choice.
         plan = f"今夜は{self._name(target)}に決めたよ。"
         if self.pack_target == target:
@@ -97,6 +101,17 @@ class Bots:
                     if target in claims
                     else "ここを残す方がリスクが高そうだ。"
                 )
+        if not allowed:
+            plan += "ほかに生存中の襲撃先がないため、回避できなかった。"
+        elif self.team.avoid:
+            plan += "反対の出た相手は外したよ。"
+        elif (
+            self.state.pack_candidates.get((self.state.day, pid), target) != target
+            and not self.pack_target
+        ):
+            plan += "相談後に生存者と過去の襲撃を再評価したよ。"
+        if self._role("p0") == Role.WEREWOLF:
+            self.team.note(self.state.day, plan)
         self.game.chat(pid, plan, "wolf")
         self.game.submit_night_action(pid, "attack", target)
 
@@ -120,9 +135,15 @@ class Bots:
                 if any(p in alive for p in self._allies(pid)):
                     text = "朝になったら二人で共有COしよう。相方の確認もよろしく。"
                     if state.day:
-                        text = (
-                            f"明日は{self._name(self.rng.choice(others))}の投票理由を聞きたいな。"
-                        )
+                        subject = self.rng.choice(others)
+                        if pid in self.team.mates():
+                            subject = self.team.questions.setdefault(state.day + 1, subject)
+                            text = f"明日は{self._name(subject)}の投票理由を聞くね。"
+                        else:
+                            self.followups[state.day + 1, pid] = subject
+                            text = f"明日は{self._name(subject)}の投票理由を聞きたいな。"
+                    elif pid in self.team.mates():
+                        self.team.note(0, text)
                     self.game.chat(pid, text, "freemason")
             elif role == Role.WEREWOLF:
                 if state.day == 0:
@@ -143,7 +164,20 @@ class Bots:
         self.rng.shuffle(speakers)
         # Announcements early, followed by a short second round for replies.
         speakers.sort(key=lambda p: self._claim(p) is None)
-        return speakers + self.rng.sample(speakers, min(4, len(speakers)))
+        order = speakers + self.rng.sample(speakers, min(4, len(speakers)))
+        day = self.state.day
+        if day in self.team.votes or day in self.team.questions:
+            for mate in self.team.mates():
+                order.insert(len(speakers), mate)
+        for (when, actor), target in self.followups.items():
+            if (
+                when == day
+                and actor in speakers
+                and self.state.players[target].alive
+                and order.count(actor) == 1
+            ):
+                order.append(actor)
+        return order
 
     def _bluff(self, pid: str, claim: Role) -> tuple[str, bool] | None:
         state = self.state
@@ -179,9 +213,20 @@ class Bots:
             return False
         debut = not any(c.player_id == pid for c in state.co_declarations)
         if claim == Role.FREEMASON:
-            if not debut:
-                return False
             partner = self._allies(pid)[0]
+            if partner == "p0":
+                if self.team.reveal == "潜伏":
+                    return False
+                if self.team.reveal == "片方CO":
+                    if debut:
+                        source = self.game.chat(pid, "共有者CO。相方の名前は今は伏せます。")
+                        self.game.co(pid, claim, source)
+                        return True
+                    return False
+            if not debut and (
+                partner != "p0" or any(c.claimant_id == pid for c in state.freemason_partner_claims)
+            ):
+                return False
             if self.book and any(
                 pair.claimant_id == partner and pair.partner_id == pid
                 for pair in state.freemason_partner_claims
@@ -244,6 +289,9 @@ class Bots:
         return True
 
     def _suspect(self, pid: str, choices: list[str]) -> str:
+        agreed = self.team.vote(pid, choices)
+        if agreed:
+            return agreed
         # Use each player's public evidence, personal preferences and allies.
         # Pending ballots stay secret until the controller publishes the tally.
         state = self.state
@@ -296,6 +344,26 @@ class Bots:
     def _custom_line(self, pid: str, target: str, reply: ChatMessage | None) -> str | None:
         return None
 
+    def _ask_reason(self, subject: str) -> str:
+        state = self.game.state
+        name = self._name(subject)
+        last = next(
+            (
+                v
+                for v in reversed(state.vote_records)
+                if v.day == state.day - 1 and v.voter_id == subject
+            ),
+            None,
+        )
+        if not last:
+            return f"{name}、今は誰が気になる？"
+        target = self._name(last.target_id)
+        return (
+            f"{name}、昨日の{target}への投票理由を聞かせて？",
+            f"{name}、昨日はどうして{target}を選んだの？",
+            f"{name}、昨日{target}に入れた決め手は何だった？",
+        )[state.day % 3]
+
     def speak(self, player_id: str, reply: ChatMessage | None = None) -> None:
         pid = player_id
         if pid not in self._bots() or (reply is None and self._announce(pid)):
@@ -307,6 +375,22 @@ class Bots:
         name = self._name(target)
         verdicts = [r for r in state.public_result_claims if r.target_id == target]
         ballots = [v for v in state.vote_records if v.voter_id == target and v.day == state.day - 1]
+        if reply is None and pid in self.team.mates() and (state.day, pid) not in self.team.acted:
+            self.team.acted.add((state.day, pid))
+            question = self.team.questions.get(state.day)
+            lines = []
+            if self.team.vote(pid, candidates):
+                lines.append(f"今日は{name}に投票するつもり。")
+            if question in candidates and pid == self.team.mates()[0]:
+                lines.append(self._ask_reason(question))
+            if lines:
+                self.game.chat(pid, "".join(lines))
+                return
+        if not reply and (state.day, pid) in self.followups:
+            asked = self.followups.pop((state.day, pid))
+            if asked in candidates:
+                self.game.chat(pid, self._ask_reason(asked))
+                return
         reply = reply or self._reply(pid)
         if not reply and self.book:
             reply = self.book.respond_to_call(self, pid)
@@ -371,6 +455,17 @@ class Bots:
                 )
                 + text
             )
+        if not reply and any(
+            m.author_id == pid and m.channel == "public" and m.content == text
+            for m in state.chat_log
+        ):
+            if ballots:
+                prior = self._name(ballots[-1].target_id)
+                text = f"{name}、昨日は{prior}に投票したよね。今日も同じ考え？"
+            elif state.day > 1:
+                text = f"昨日の議論も踏まえて、今は{name}の発言をもう少し見たい。"
+            else:
+                text = f"{name}、今は誰を疑ってる？"
         self.game.chat(
             pid,
             text,

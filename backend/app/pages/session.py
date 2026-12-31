@@ -159,11 +159,13 @@ class _Session:
                 raise ValueError("シード値は0〜2147483647の整数で入力してください")
         self.id = token_hex(6)
         self.seed = seed
+        if name in AI_NAMES:
+            raise ValueError("その名前は村の参加者が使用中です。別の名前を入力してください。")
         self.names = {f"p{i}": n for i, n in enumerate((name, *AI_NAMES))}
         specs = [PlayerSpec(pid, n, pid == HUMAN) for pid, n in self.names.items()]
         self.game = GameController(self.id, specs, seed)
         self.bots = HistoryBots(self.game, seed) if mode == "history" else Bots(self.game, seed)
-        self.questions: dict[str, ChatMessage] = {}
+        self.questions: list[tuple[str, ChatMessage]] = []
         self.notice: dict[str, str] | None = None
         self.human = self.game.state.players[HUMAN]
         self.speakers: list[str] = []
@@ -197,7 +199,13 @@ class _Session:
                 # An AI alpha must wait until its human teammate finishes
                 # consulting. The last proposal can still change the outcome.
                 self.bots.attack()
+        if state.pending_attack and state.pending_attack[0] == HUMAN:
+            target = state.pending_attack[1]
+            self.bots.team.note(state.day, f"あなたがαとして{self.names[target]}への襲撃を確定。")
         self.game.resolve_night()
+        if self.human.role in (RoleName.WEREWOLF, RoleName.FREEMASON):
+            self.bots.team.morning()
+        self.bots.team.avoid.clear()
         self.bots.pack_target = None
         self.due = now + SPECTATOR_SECONDS
 
@@ -219,7 +227,8 @@ class _Session:
                 self._end_discussion(now)
             return
         speaker = self.speakers[self.spoken]
-        self.bots.speak(speaker, self.questions.pop(speaker, None))
+        question = self.questions.pop(0)[1] if self.questions else None
+        self.bots.speak(speaker, question)
         self.spoken += 1
         self.waiting = (
             self.human.alive and not self.paused and self.spoken == len(self.speakers) // 2
@@ -251,6 +260,17 @@ class _Session:
         # A runoff requires a fresh human vote, unless we're spectating.
         while True:
             self.bots.vote()
+            planned = self.bots.team.votes.get(state.day)
+            if planned and self.bots.team.mates():
+                label = "決選" if state.phase == Phase.RUNOFF else "投票"
+                reason = (
+                    "（決選対象外のため再選択）"
+                    if (state.phase == Phase.RUNOFF and planned not in state.runoff_candidates)
+                    else ""
+                )
+                self.bots.team.note(
+                    state.day, f"{label}の申し合わせ：{self.names[planned]}{reason}"
+                )
             self.game.resolve_votes()
             if state.phase != Phase.RUNOFF or self.human.alive:
                 break
@@ -268,6 +288,21 @@ class _Session:
                 self._night(now)
 
         view = self.game.get_player_view(HUMAN)
+        view["outgoing_questions"] = [
+            {"target": pid, "source": m.message_id} for pid, m in self.questions
+        ]
+        if self.human.role in (RoleName.WEREWOLF, RoleName.FREEMASON):
+            team = self.bots.team
+            day = state.day + int(state.phase in (Phase.NIGHT, Phase.DAWN, Phase.VOTE_RESULT))
+            view["counsel"] = {
+                "day": day,
+                "reveal": team.reveal,
+                "vote": team.votes.get(day),
+                "question": team.questions.get(day),
+                "avoid": sorted(team.avoid),
+                "bluff": self.bots.wolf_seer if self.human.role == RoleName.WEREWOLF else None,
+                "notes": team.notes,
+            }
         if self.spoken < len(self.speakers) and not self.waiting and not self.paused:
             view["typing_player_ids"] = [self.speakers[self.spoken]]
         view.update(
@@ -311,12 +346,11 @@ class _Session:
             target = next((p for p in living if text.startswith(self.names[p])), None)
         if target is None or target not in living:
             return
-        # Coalesce rapid follow-ups per addressee without consuming a scheduled
+        # Queue every direct question before the next scheduled
         # announcement. Other players must not answer on the addressee's behalf.
         self.bots.answered.add(message.message_id)
-        if target not in self.questions:
-            self.speakers.insert(self.spoken, target)
-        self.questions[target] = message
+        self.speakers.insert(self.spoken + len(self.questions), target)
+        self.questions.append((target, message))
 
     def _chat(self, body: dict[str, Any], now: float) -> str:
         channel = body.get("channel", "public")
@@ -326,6 +360,37 @@ class _Session:
         if channel == "public" and self.game.state.phase != Phase.DISCUSSION:
             raise ValueError("全体チャットは議論中のみ使えます")
         mock = isinstance(self.bots, HistoryBots)
+        if channel == "wolf" and content in ("賛成", "反対", "保留"):
+            state = self.game.state
+            today = state.day + int(state.phase == Phase.DAWN)
+            if today > 0:
+                choices = [
+                    (pid, t)
+                    for (d, pid), t in state.pack_candidates.items()
+                    if d == today
+                    and pid != HUMAN
+                    and state.players[pid].alive
+                    and state.players[t].alive
+                ]
+                choices.sort(key=lambda pair: pair[0] != self.game.alpha_wolf_id)
+                if content == "保留":
+                    content = "襲撃先を撤回します。"
+                elif choices:
+                    name = self.names[choices[0][1]]
+                    content = (
+                        f"賛成。襲撃先：{name}"
+                        if content == "賛成"
+                        else f"反対。{name}を噛まないで。"
+                    )
+            elif content == "反対":
+                content = "反対。全員潜伏"
+        if channel in ("wolf", "freemason") and content.startswith("別候補："):
+            content = (
+                "襲撃先："
+                if channel == "wolf"
+                and (self.game.state.day or self.game.state.phase == Phase.DAWN)
+                else "指定："
+            ) + content[4:]
         before = _proposal(self.game) if mock and channel == "public" else None
         source = self.game.chat(
             HUMAN, content, channel, body.get("reply_to"), body.get("quote"), body.get("references")
@@ -344,11 +409,14 @@ class _Session:
                         if m.author_id == HUMAN and m.day == self.game.state.day
                     )
                 self.notice = {"message_id": source, "text": note} if note else None
-                self._queue_question(self.game.state.chat_log[-1])
+            self._queue_question(self.game.state.chat_log[-1])
             self.waiting = False
             self.due = now + TURN_SECONDS
-        elif channel == "wolf":
-            consult_pack(self.bots, self.game.state.chat_log[-1])
+        else:
+            message = self.game.state.chat_log[-1]
+            self.bots.wolf_seer = self.bots.team.consult(message, self.bots.wolf_seer)
+            if channel == "wolf":
+                consult_pack(self.bots, message)
         return source
 
     def dispatch(self, action: str, body: dict[str, Any]) -> dict[str, Any]:

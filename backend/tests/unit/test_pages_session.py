@@ -263,7 +263,10 @@ def test_every_living_seat_gets_an_opening_night(
         assert not browser.view()["your_pack_candidates"]
     if initial["your_role"] == "freemason":
         browser.call("chat", content="明日は一緒にCOしよう。", channel="freemason")
-        assert browser.view()["private_chat"][-1]["author_id"] == "p0"
+        assert (
+            browser.view()["private_chat"][-1]["reply_to"]
+            == browser.view()["private_chat"][-2]["message_id"]
+        )
     assert browser.view(3600)["phase"] == "night"
     browser.call("resolve-night")
     morning = browser.view()

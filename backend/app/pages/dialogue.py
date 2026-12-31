@@ -10,7 +10,9 @@ from app.pages.voices import tone
 
 _WHY = re.compile("なぜ|どうして|理由|なんで|根拠|決め手|きっかけ")
 _BALLOT = re.compile("投票|入れた|票先|票替え|票変え|票を変え|決選|誰に入れ")
-_SEER_TRUST = re.compile("信じ|信用|真目|真に|真だ|本物|真偽|真占い")
+_SEER_TRUST = re.compile(
+    "誰と見|誰で見|誰だと思|どっち|誰が真|信じ|信用|真目|真に|真だ|本物|真偽|真占い"
+)
 
 
 def _say(pid: str, brief: str, plain: str, polite: str) -> str:

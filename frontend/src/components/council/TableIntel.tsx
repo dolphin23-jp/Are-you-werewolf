@@ -22,7 +22,7 @@ interface RecordProps {
   onInspect: (id: string) => void;
 }
 
-export function TableRibbon({ view, intel, onInspect, onOpen }: RecordProps & { onOpen: () => void }) {
+export function TableRibbon({ view, intel, onInspect, onOpen, onStrategy, onQuestion }: RecordProps & { onOpen: () => void; onStrategy: () => void; onQuestion: (id:string) => void }) {
   const { personal, reports, name, describe } = intel;
   const me = view.your_player_id;
   const group = view.your_role === "werewolf" || view.your_role === "freemason";
@@ -37,7 +37,11 @@ export function TableRibbon({ view, intel, onInspect, onOpen }: RecordProps & { 
       </svg>
       円卓の記録<span>›</span>
     </button>
+    {group && view.counsel && <button type="button" onClick={onStrategy} className="strategy-open"
+      aria-label="仲間の作戦ボード" aria-haspopup="dialog"><Lock />{view.phase === "dawn" ? "作戦結果" : "作戦"}</button>}
     <div className="intel-scroll" key={view.session_id + ":" + view.phase + ":" + rows.length}>
+      {view.outgoing_questions?.map(q => <button key={q.source} type="button" className="question-wait"
+        onClick={() => onQuestion(q.source)}>{name(q.target)} 返信待ち</button>)}
       {group && <div className="intel-allies" data-wolf={view.your_role === "werewolf"}>
         <Lock />{view.your_role === "werewolf" ? "仲間" : "相方"}
         {view.allies.map(id => <button type="button" key={id} onClick={() => onInspect(id)}
@@ -73,7 +77,7 @@ export function SeatIntel({ id, intel }: { id: string; intel: Intel }) {
       {split ? "割" : report.black ? "黒" : "白"}{!split && reports.length > 1 && "⁺"}
     </span>}
     {r && <span className="seat-private" data-kind={r.kind} data-black={r.black} aria-hidden="true">
-      {r.kind === "proposal" ? (mine.some(m => m.kind === "attack") ? "再候補" : "候補") : r.kind === "attack" ? "襲" + r.night :
+      {r.kind === "proposal" ? (r.actor === intel.me ? "自案" : r.actor === intel.alpha ? "α案" : "候補") : r.kind === "attack" ? "襲" + r.night :
         r.kind === "guard" ? "護" + r.night : (r.kind === "seer" ? "占" : "霊") + (r.black ? "黒" : "白")}
     </span>}
   </>;
@@ -104,7 +108,7 @@ export function TableRecords({ view, intel, onInspect, onMessage }: RecordProps 
       {wolf && view.alpha_wolf_id && "　α " + name(view.alpha_wolf_id)}
     </p>}
     {personal.length > 0 && list(personal)}
-    {wolf && <p>「候補」は相談中の提案です。「襲」は実際の襲撃先を示し、成否はわかりません。</p>}
+    {wolf && <p>「自案」「α案」「候補」は自分・アルファ・他の仲間の提案です。「襲」は実際の襲撃先を示し、成否はわかりません。</p>}
     <h3>公開された占い・霊媒の申告</h3>
     {!reports.length ? <p>まだ判定の申告はありません。</p> : <>
       <p>顔の印は報告者の略称・対象の夜または処刑日・判定の順です。「初」は初夜です。対象日が不明なときは報告日を「日」で表示します。割は判定の不一致、⁺ は複数の報告を示します。</p>

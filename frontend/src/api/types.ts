@@ -147,6 +147,16 @@ export interface PackTarget {
 }
 
 export interface GameView {
+  outgoing_questions?: { target: string; source: string }[];
+  counsel?: {
+    day: number;
+    reveal: string;
+    vote: string | null;
+    question: string | null;
+    avoid: string[];
+    bluff: string | null;
+    notes: Record<number, string[]>;
+  };
   mock_mode?: "history";
   mock_seed?: number;
   mock_proposal?: string | null;

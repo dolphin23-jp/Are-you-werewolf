@@ -103,6 +103,6 @@ export function tableIntel(view: GameView) {
     r.black === undefined ? "" : r.black ? "黒" : "白",
     r.reported != null && r.night != null ? "（" + r.reported + "日目に報告）" : "",
   ].join(" ").trim();
-  return { reports, personal, name, reporters, key, describe };
+  return { me: view.your_player_id, alpha: view.alpha_wolf_id, reports, personal, name, reporters, key, describe };
 }
 export type Intel = ReturnType<typeof tableIntel>;

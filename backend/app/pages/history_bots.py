@@ -327,6 +327,13 @@ class HistoryBots(Bots):
                     return proposed, f"{change}（共有の相方申告）"
         return old, "投票宣言を維持"
 
+    def retry_cost(self, target: str) -> float:
+        # Only public survival after the pack's own attacks is observable.
+        attempts = [r for r in self.state.attack_records if r.target_id == target]
+        if not attempts:
+            return 0.0
+        return 3.0 * (len(attempts) - 1) + (4.0 if attempts[-1].day == self.state.day - 1 else 0.0)
+
     def _decision_rng(self, pid: str, action: str) -> random.Random:
         # Repeated questions and non-binding previews must use the same
         # tie-break as the decision, without consuming the dialogue RNG.
@@ -347,11 +354,25 @@ class HistoryBots(Bots):
             for rank, p in enumerate(ranked):
                 scores[p] += 1.8 * (1 - rank / len(ranked))
                 evidence[p].reasons.append(f"夜の優先順位{rank + 1}位")
+        if action == "guard" and len(choices) > 1:
+            repeated = 0
+            for past in reversed(state.guard_records):
+                if past.hunter_id != pid or past.day != state.day - 1 - repeated:
+                    break
+                if repeated and past.target_id != state.guard_records[-1].target_id:
+                    break
+                repeated += 1
+            if repeated >= 2 and state.guard_records[-1].target_id in scores:
+                previous = state.guard_records[-1].target_id
+                scores[previous] -= (repeated - 1) * 1.5
+                evidence[previous].reasons.append("連続護衛のため他の候補も比較")
         if action == "vote":
             self._vote_scores(inputs, scores, evidence)
         if action == "attack":
             for p in inputs.fox_suspicion:
                 evidence[p].reasons.append("襲撃不成立のため再襲撃を慎重に判断")
+            for option in scores:
+                scores[option] -= self.retry_cost(option)
             if self.pack_target in scores:
                 scores[self.pack_target] += 3.0
 
@@ -360,11 +381,20 @@ class HistoryBots(Bots):
         note = ""
         if max(scores.values()) == float("-inf"):
             target = rng.choice(choices)
-            factors = ["全員占い済み・再確認"]
+            factors = ["全員占い済み・再確認" if action == "divine" else "残った候補から選択"]
+            if action == "vote" and (agreed := self.team.vote(pid, choices)):
+                target = agreed
+                factors = ["仲間との票合わせを維持"]
         else:
             target = max(choices, key=lambda p: scores[p] + rng.uniform(-1.1, 1.1))
             if action == "vote":
-                target, note = self._honor_vote(pid, target, scores)
+                agreed = self.team.vote(pid, choices)
+                if agreed:
+                    target = agreed
+                    note = "仲間との票合わせを維持"
+                    evidence[target].support.append(note)
+                else:
+                    target, note = self._honor_vote(pid, target, scores)
             factors = evidence[target].reasons
             if note:
                 factors.append(note)
