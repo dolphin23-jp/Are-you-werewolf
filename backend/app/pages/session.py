@@ -14,6 +14,8 @@ from time import monotonic
 from typing import Any
 
 from app.ai.board_signals import speakers
+from app.ai.social import Aside, SocialTable, public_today
+from app.ai.social_text import offline_line
 from app.engine.game import GameController, PlayerSpec
 from app.engine.phases import Phase
 from app.engine.roles import ROLE_DEFINITIONS, RoleAssigner, RoleName
@@ -165,6 +167,8 @@ class _Session:
         specs = [PlayerSpec(pid, n, pid == HUMAN) for pid, n in self.names.items()]
         self.game = GameController(self.id, specs, seed)
         self.bots = HistoryBots(self.game, seed) if mode == "history" else Bots(self.game, seed)
+        self.social = SocialTable(self.bots.choice_seed)
+        self.aside: Aside | None = None
         self.questions: list[tuple[str, ChatMessage]] = []
         self.notice: dict[str, str] | None = None
         self.human = self.game.state.players[HUMAN]
@@ -222,6 +226,27 @@ class _Session:
         self.paused = self.waiting = False
         self._speak(now)
 
+    def _queue_aside(self) -> None:
+        # Only extra slots. No lost reports, prepared arguments or human answers.
+        state = self.game.state
+        if self.questions or self.spoken >= len(self.speakers) - 2 or self.spoken % 3:
+            return
+        if self.spoken > (18 if state.day == 1 else 9):
+            return
+        profiles = self.bots.reasoning.profiles
+        lines = public_today(state)
+        heard = {m.author_id for m in lines}
+        eligible = [
+            pid for pid in self.bots._bots()
+            if pid in heard and pid != self.speakers[self.spoken]
+        ]
+        pick = self.social.choose(
+            state, lines, {pid: p.persona for pid, p in profiles.items()}, eligible
+        )
+        if pick:
+            pid, self.aside = pick
+            self.speakers.insert(self.spoken, pid)
+
     def _speak(self, now: float) -> None:
         if self.spoken >= len(self.speakers):
             if not self.human.alive:
@@ -229,8 +254,30 @@ class _Session:
             return
         speaker = self.speakers[self.spoken]
         question = self.questions.pop(0)[1] if self.questions else None
-        self.bots.speak(speaker, question)
-        self.spoken += 1
+        if self.aside:
+            cue, self.aside = self.aside, None
+            state = self.game.state
+            line = offline_line(
+                cue.kind, self.bots.reasoning.profiles[speaker].persona.name,
+                cue.source.content if cue.source else "",
+                f"{self.social.seed}:{state.day}:{self.spoken}",
+            )
+            if cue.valid(line, state, speaker) and line not in self.bots.used_lines:
+                self.bots.used_lines.add(line)
+                self.game.chat(
+                    speaker, line, "public", cue.source.message_id if cue.source else None
+                )
+                self.social.posted(state, state.chat_log[-1], cue)
+                self.spoken += 1
+            else:
+                self.speakers.pop(self.spoken)
+                self._speak(now)
+                return
+        else:
+            self.bots.speak(speaker, question)
+            self.spoken += 1
+            if question is None:
+                self._queue_aside()
         self.waiting = (
             self.human.alive and not self.paused and self.spoken == len(self.speakers) // 2
         )
@@ -246,6 +293,7 @@ class _Session:
                 self._speak(now)
         self.game.end_discussion()
         self.questions.clear()
+        self.aside = None
         self.speakers = []
         self.spoken = 0
         self.paused = self.waiting = False
@@ -414,6 +462,9 @@ class _Session:
                         if m.author_id == HUMAN and m.day == self.game.state.day
                     )
                 self.notice = {"message_id": source, "text": note} if note else None
+            if self.aside:
+                self.speakers.pop(self.spoken)
+                self.aside = None
             self._queue_question(self.game.state.chat_log[-1])
             self.waiting = False
             self.due = now + TURN_SECONDS
@@ -443,6 +494,8 @@ class _Session:
                 "game_id": self.id,
                 "seed": self.seed,
                 "provider": "browser",
+                "social_chat": True,
+                "social_events": list(self.social.events),
                 "names": self.names,
                 "roles": {k: p.role for k, p in state.players.items()},
                 "teams": {k: p.team for k, p in state.players.items()},

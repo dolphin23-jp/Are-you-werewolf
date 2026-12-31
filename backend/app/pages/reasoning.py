@@ -1,7 +1,8 @@
 """Per-game, per-seat reasoning for both offline game modes."""
 
+from app.ai.decision_profiles import PROFILE_LABELS, assign_profiles
 from app.ai.reasoning.belief.engine import BeliefEngine
-from app.ai.reasoning.belief.traits import assign_traits, profile_name
+from app.ai.reasoning.belief.traits import CognitiveTraits, profile_name
 from app.ai.reasoning.belief.utility import RoleCertainty
 from app.ai.reasoning.facts import PublicFactLedger
 from app.ai.reasoning.observations import ObservationSet
@@ -13,7 +14,11 @@ from app.pages.solver import BrowserSolver
 class BrowserReasoning:
     def __init__(self, state: GameState, seed: int | None):
         self.state = state
-        self.traits = assign_traits(list(state.players), seed)
+        # Match the server's AI roster, including dead seats. The human
+        # must not consume a profile or change the pool as the game unfolds.
+        ids = [pid for pid, player in state.players.items() if not player.is_human]
+        self.profiles = assign_profiles(ids, seed)
+        self.traits = {pid: profile.traits for pid, profile in self.profiles.items()}
         self.seats: dict[str, BeliefEngine] = {}
 
     def think(self, pid: str) -> BeliefEngine:
@@ -21,7 +26,7 @@ class BrowserReasoning:
         # Refresh at decision time, including after a corrected public claim.
         view = PlayerPrivatePerspective(pid)
         if pid not in self.seats:
-            self.seats[pid] = BeliefEngine(pid, view, self.traits[pid])
+            self.seats[pid] = BeliefEngine(pid, view, self.traits.get(pid, CognitiveTraits()))
         seat = self.seats[pid]
         obs = ObservationSet.from_state(self.state)
         solver = BrowserSolver(obs, view)
@@ -43,14 +48,7 @@ def reasoning_note(
     seat: BeliefEngine, target: str, action: str, state: GameState | None = None
 ) -> str:
     """For the post-game review only. Never pass private deductions to dialogue."""
-    profile = {
-        "evidence_driven": "証拠重視型",
-        "conformist": "協調型",
-        "sceptic": "懐疑型",
-        "stubborn": "頑固型",
-        "cautious": "慎重型",
-        "impulsive": "直感型",
-    }.get(profile_name(seat.traits), "標準型")
+    profile = PROFILE_LABELS.get(profile_name(seat.traits), "標準型")
     notes = []
     if seat.link_context:
         outlook = seat.link_context[0]

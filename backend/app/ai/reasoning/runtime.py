@@ -20,6 +20,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
+from app.ai.decision_profiles import ProfileMode, assign_profiles
 from app.ai.metrics import MetricsCollector
 from app.ai.reasoning.belief import (
     BeliefEngine,
@@ -154,6 +155,7 @@ class ReasoningRuntime:
         seed: int | None = None,
         observer_player_ids: Sequence[str] = (),
         metrics: MetricsCollector | None = None,
+        profile_mode: ProfileMode = "off",
     ) -> None:
         self._seed = seed
         self._rng = random.Random(f"{seed}:reasoning-runtime")
@@ -163,7 +165,15 @@ class ReasoningRuntime:
         self._reported_solver_queries = 0
         self._reported_solver_hits = 0
         self._reported_solver_seconds = 0.0
-        self._traits = assign_traits(list(ai_player_ids), seed=seed)
+        self.profile_mode = profile_mode
+        self.profiles = (
+            assign_profiles(ai_player_ids, seed, match=profile_mode != "guidance")
+            if profile_mode != "off" else {}
+        )
+        self._traits = (
+            {pid: profile.traits for pid, profile in self.profiles.items()}
+            if self.profiles else assign_traits(list(ai_player_ids), seed=seed)
+        )
         # How soon each seat notices a derived conclusion on the board memo --
         # separate from the persona, dealt from the seed (`skill.py`). The
         # clock remembers when each conclusion first became derivable.

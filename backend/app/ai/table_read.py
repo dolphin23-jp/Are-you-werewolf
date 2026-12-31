@@ -54,7 +54,9 @@ def ballot_read(state: GameState, pid: str) -> str:
     return text + "投票先が分かれた理由を比較。"
 
 
-def attention(state: GameState, pid: str, persona: str, lean: str | None) -> list[tuple[str, str]]:
+def attention(
+    state: GameState, pid: str, persona: str, lean: str | None, *, quiet: set[str] | None = None
+) -> list[tuple[str, str]]:
     # Rank evidence to revisit, never assign suspicion for silence or popularity.
     analytic = persona in {
         "冷静な論客",
@@ -88,6 +90,8 @@ def attention(state: GameState, pid: str, persona: str, lean: str | None) -> lis
     add(votes.get(pid), 6 if analytic else 3, "自分の前日最終票")
     for m in reversed(state.chat_log):
         if m.day != state.day or m.channel != ChatChannel.PUBLIC:
+            continue
+        if quiet and m.message_id in quiet:
             continue
         if state.players[pid].name in m.content:
             add(m.author_id, 4 if analytic or skeptical or leader else 8, "自分に言及")
@@ -127,9 +131,10 @@ def risks(alive: tuple[str, ...], target: str, solver: RoleSolver) -> list[str]:
 
 
 def review(
-    state: GameState, pid: str, persona: str, lean: str | None, solver: RoleSolver | None
+    state: GameState, pid: str, persona: str, lean: str | None, solver: RoleSolver | None,
+    *, quiet: set[str] | None = None,
 ) -> str:
-    focus = attention(state, pid, persona, lean)
+    focus = attention(state, pid, persona, lean, quiet=quiet)
     lines = ["【自分用・公開しない】寡黙や多数票だけで決めず、自説が外れる材料と比べる。"]
     if persona in LENSES:
         lines.append(LENSES[persona])

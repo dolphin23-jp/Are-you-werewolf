@@ -27,6 +27,7 @@ import random
 import re
 from time import perf_counter
 
+from app.ai.conversation import ReactionLine, offline_reaction
 from app.ai.metrics import CallRecord, MetricsCollector, ParsePath
 from app.ai.provider.base import Message, SchemaT
 from app.ai.schemas import (
@@ -114,7 +115,10 @@ class ScenarioProvider:
             await asyncio.sleep(self._latency_seconds)
 
         text = system + "\n" + "\n".join(m.content for m in messages)
-        result = self._build(text, response_schema)
+        result = (
+            offline_reaction(messages[0].content)
+            if response_schema is ReactionLine else self._build(text, response_schema)
+        )
 
         if self._metrics is not None:
             self._metrics.record(

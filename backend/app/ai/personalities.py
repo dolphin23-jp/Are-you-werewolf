@@ -89,9 +89,9 @@ class Personality:
     # structured register the legacy and v2 prompts were measured on.
     chat_lines: tuple[str, ...] = ()
 
-    def to_prompt_section(self, *, chat: bool = False) -> str:
+    def to_prompt_section(self, *, chat: bool = False, guided: bool = False) -> str:
         if chat:
-            return self._chat_section()
+            return self._chat_section(guided=guided)
         section = (
             f"【あなたの人格】\n"
             f"- 口調: {self.tone}\n"
@@ -106,7 +106,7 @@ class Personality:
             section += "\n- 口調の例:\n  - " + "\n  - ".join(self.sample_lines)
         return section
 
-    def _chat_section(self) -> str:
+    def _chat_section(self, *, guided: bool = False) -> str:
         """The v3 persona: how the seat sounds and how much it says, nothing else.
 
         The owner's decision on the seed-1 review (1-C2, 1-C3, 3-B4): a persona
@@ -120,8 +120,9 @@ class Personality:
         voice = CHAT_EMOTION.get(self.name, self.emotional_tendency)
         # The cadence in words. Printed as "発言頻度: 1.0 / 発言量: normal" the
         # values meant nothing to the model.
+        heading = "話し方と話す量" if guided else "口調と話す量だけに表れる"
         section = (
-            "【あなたの人格】口調と話す量だけに表れる\n"
+            f"【あなたの人格】{heading}\n"
             f"- 口調: {self.tone}\n"
             f"- 感情の出し方: {voice}\n"
             f"- 話す量: {chat_cadence_text(self.talkativeness, self.verbosity)}"
