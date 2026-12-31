@@ -9,6 +9,7 @@ import random
 import re
 from time import perf_counter
 
+from app.ai.conversation import ReactionLine, offline_reaction
 from app.ai.metrics import CallRecord, MetricsCollector, ParsePath
 from app.ai.provider.base import Message, SchemaT
 from app.ai.schemas import (
@@ -76,10 +77,15 @@ class MockProvider:
 
         text = system + "\n" + "\n".join(m.content for m in messages)
         candidates = sorted(set(_PLAYER_ID_RE.findall(text)))
-        pick = self._rng.choice(candidates) if candidates else "p0"
+        pick = (
+            self._rng.choice(candidates)
+            if candidates and response_schema is not ReactionLine else "p0"
+        )
 
         result: object
-        if response_schema is DiscussionOutput or response_schema is ChatDiscussionOutput:
+        if response_schema is ReactionLine:
+            result = offline_reaction(messages[0].content)
+        elif response_schema is DiscussionOutput or response_schema is ChatDiscussionOutput:
             # One turn, whichever contract asked for it: the v3 wire form gets
             # the same answer (and consumes the same random draws), converted.
             line = self._rng.choice(_MOCK_DISCUSSION_LINES)

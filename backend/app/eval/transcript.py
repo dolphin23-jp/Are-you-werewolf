@@ -186,6 +186,8 @@ class GameTranscript:
     # v3: each AI seat's skill (熟練/普通/初心者), which sets when it is shown a
     # derived conclusion (`app/ai/reasoning/skill.py`). Empty in older records.
     skills: dict[str, str] = field(default_factory=dict)
+    social_chat: bool = False
+    social_events: list[dict[str, str | int]] = field(default_factory=list)
     profile_version: int = 0
     profile_mode: str = "off"
     trait_profiles: dict[str, str] = field(default_factory=dict)
@@ -264,6 +266,8 @@ class GameTranscript:
             "teams": self.teams,
             "personalities": self.personalities,
             "skills": self.skills,
+            "social_chat": self.social_chat,
+            "social_events": list(self.social_events),
             "profile_version": self.profile_version,
             "profile_mode": self.profile_mode,
             "trait_profiles": self.trait_profiles,
@@ -294,6 +298,8 @@ class GameTranscript:
             teams=dict(data.get("teams", {})),
             personalities=dict(data.get("personalities", {})),
             skills=dict(data.get("skills", {})),
+            social_chat=data.get("social_chat", False),
+            social_events=list(data.get("social_events", [])),
             profile_version=data.get("profile_version", 0),
             profile_mode=data.get("profile_mode", "off"),
             trait_profiles=dict(data.get("trait_profiles", {})),

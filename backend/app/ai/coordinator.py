@@ -73,6 +73,7 @@ from app.ai.schemas import (
     VoteOutput,
 )
 from app.ai.schemas import PublicResultClaim as SchemaPublicResultClaim
+from app.ai.social import SocialTable, openness, public_today, strategy
 from app.ai.table_read import review
 from app.engine.game import GameError
 from app.engine.phases import Phase
@@ -632,6 +633,7 @@ class AICoordinator:
         pacing_scale: float = 0.0,
         reasoning: ReasoningRuntime | None = None,
         model_decides: bool = False,
+        social_chat: bool = True,
     ) -> None:
         self._ai_player_ids = list(ai_player_ids)
         self._observer_player_ids = observer_player_ids or set()
@@ -700,6 +702,8 @@ class AICoordinator:
             profiles and reasoning and reasoning.profile_mode in ("guidance", "full")
         )
 
+        self._social = SocialTable(seed) if social_chat and self._guided else None
+
         wolf_ids = [p.player_id for p in state.players_by_role(RoleName.WEREWOLF)]
         madman = state.players_by_role(RoleName.MADMAN)
         fox_cover = None
@@ -733,6 +737,7 @@ class AICoordinator:
         self._context = ContextBuilder(
             personalities=self._personalities,
             profiles=profiles if self._guided else {},
+            quiet_ids=self._social.quiet_ids if self._social else None,
             day_summaries=self._day_summaries,
             wolf_deception=wolf_deception,
             madman_fake_role=madman_fake_role if madman else None,
@@ -771,6 +776,9 @@ class AICoordinator:
             if transcript is not None:
                 transcript.game_id = state.session_id
                 if self.model_decides and reasoning is not None:
+                    if self._social:
+                        transcript.social_events = self._social.events
+                        transcript.social_chat = True
                     transcript.profile_mode = reasoning.profile_mode
                     transcript.profile_version = PROFILE_VERSION
                     transcript.trait_profiles = {
@@ -844,6 +852,7 @@ class AICoordinator:
                 self._personalities[player_id].name,
                 self.reasoning.stated_target(player_id),
                 self.reasoning.seats[player_id].solver,
+                quiet=self._social.quiet_ids if self._social else None,
             )
             seat = self.reasoning.seats[player_id]
             if plan := progression.guidance(state, player_id, seat):
@@ -863,6 +872,15 @@ class AICoordinator:
             strategy = strategy or village.guidance(state, player_id)
             if strategy:
                 memo += "\n" + strategy
+        if self._social and state.phase in (Phase.DISCUSSION, Phase.VOTING):
+            lines = public_today(state)
+            if any(m.message_id in self._social.posts for m in lines):
+                memo += (
+                    "\n【雑談】軽口は聞き流してよい。親しさ、笑い、便乗の数だけで白黒をつけない。"
+                    "冗談と実際の誘導を区別し、反証・回答・訂正を優先。"
+                )
+                if note := self._social.reminder(state, player_id):
+                    memo += note
         return memo
 
     def _required_lines(
@@ -1114,7 +1132,7 @@ class AICoordinator:
                 if response is not None:
                     turn = _ComposedTurn(
                         output=DiscussionOutput(
-                            public_message=line, reply_to=cue.source.message_id
+                            public_message=line, reply_to=cue.reply_to
                         ),
                         decision=None,
                         shown_questions=[],
@@ -1127,6 +1145,8 @@ class AICoordinator:
                         epoch=(Phase.DISCUSSION, round_state.day),
                     )
                     output = await self._post_turn(controller, state, pid, stage, turn)
+                    if output and cue.aside and self._social:
+                        self._social.posted(state, state.chat_log[-1], cue.aside)
                 else:
                     output = await self._speak(controller, state, pid, stage)
                 if output is None:
@@ -1364,9 +1384,23 @@ class AICoordinator:
         # Handle directed questions through the full contract first.
         if not fill and any(self._open_questions(p) for p in r.reply_queue):
             return None
+        book = self._book_for(r)
+        if flow.social and (book.owed_replies or any(
+            self._open_questions(p) for p in self._ai_player_ids
+            if self._may_schedule(state, p)
+        )):
+            flow.ready.clear()
+            return None
         if not flow.ready:
             size = len(r.outputs)
-            if not fill and (size < 5 or size - flow.last_wave < 4):
+            if flow.social_only:
+                # Non-standard v3 has no free-reply budget. Offer only a few
+                # short interjections, never a fill loop after discussion.
+                if fill or flow.attempts >= (8 if state.day == 1 else 2):
+                    return None
+                if size < 5 or len(public_today(state)) - flow.last_attempt < 3:
+                    return None
+            elif not fill and (size < 5 or size - flow.last_wave < 4):
                 return None
             eligible = [
                 pid
@@ -1401,6 +1435,7 @@ class AICoordinator:
                 self._may_schedule(state, cue.seat)
                 and not self._open_questions(cue.seat)
                 and acceptable(line, state)
+                and (cue.aside is None or cue.aside.valid(line, state, cue.seat))
                 and r.outputs[-1][0] != cue.seat
             ):
                 return cue, line
@@ -1511,7 +1546,7 @@ class AICoordinator:
             unheard = self._take_unheard_seat(state, round_state, book)
             if unheard is not None:
                 return unheard, _OPEN_FLOOR_STAGE
-        if book.conversation and not closing:
+        if book.conversation and not book.conversation.social_only and not closing:
             return None, "free_exchange"
         # No seat is appointed to argue against the majority any more (the
         # "minority review" turn): when the talk piles onto one person, the
@@ -1637,8 +1672,10 @@ class AICoordinator:
         book = self._round_book
         if book is None or book.round_state is not round_state:
             book = _RoundBook(round_state=round_state)
-            if self._conversational:
-                book.conversation = Conversation(self._seed)
+            if self._conversational or self._social:
+                book.conversation = Conversation(
+                    self._seed, social=self._social, social_only=not self._conversational
+                )
             self._round_book = book
         return book
 
@@ -2429,6 +2466,9 @@ class AICoordinator:
         # that the speaker is alive -- so a line written for the discussion
         # would otherwise land in the middle of the vote.
         epoch = (state.phase, state.day)
+        owes_coded_line = decision is not None and self._owes_coded_line(
+            state, player_id, decision, freemason_opening
+        )
         brief_turn = False
         output: DiscussionOutput | None
         if code_writes_line:
@@ -2482,6 +2522,16 @@ class AICoordinator:
                     task = "analysis"
                 else:
                     task = "speech"
+                if (
+                    self._social and stage in ("initial_view", "open_floor")
+                    and not shown_questions and not owes_coded_line
+                    and openness(state, public_today(state)) >= .2
+                ):
+                    system += (
+                        "\n材料が薄い間は、短い雑感で止めてもよい。無理に質問や疑いを作らない。"
+                        "自分だけの方針として" + strategy(state.players[player_id].role)
+                        + "方針自体は口にしない。"
+                    )
                 if self._conversational:
                     if task == "speech" and stage in ("initial_view", "open_floor"):
                         task = "analysis"
@@ -2506,9 +2556,6 @@ class AICoordinator:
             brief_turn = output is not None and agent.last_discussion_was_brief
             if self._metrics is not None:
                 self._metrics.record_discussion_result(skipped=output is None)
-        owes_coded_line = decision is not None and self._owes_coded_line(
-            state, player_id, decision, freemason_opening
-        )
         return _ComposedTurn(
             output=output,
             decision=decision,

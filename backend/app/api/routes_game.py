@@ -194,6 +194,7 @@ def create_game(req: CreateGameRequest) -> CreateGameResponse:
             seed=seed,
             recorder=transcript_recorder,
             reasoning=reasoning,
+            social_chat=settings.werewolf_social_chat,
             model_decides=model_decides(engine),
             discussion_segment_size=settings.werewolf_discussion_segment_size,
             pacing_scale=(

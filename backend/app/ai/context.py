@@ -410,6 +410,7 @@ class ContextBuilder:
         standard: bool = False,
         fox_cover: RoleName | None = None,
         profiles: Mapping[str, DecisionProfile] | None = None,
+        quiet_ids: set[str] | None = None,
     ) -> None:
         self._personalities = personalities
         # Each seat's skill (`reasoning.skill.Skill` values): which grey-reading
@@ -425,6 +426,7 @@ class ContextBuilder:
         self._chat = engine == "v3"
         self._standard = standard
         self._profiles = dict(profiles or {}) if self._chat else {}
+        self._quiet_ids = quiet_ids if quiet_ids is not None else set()
         # Retain one substantive assessment across mandatory reports, short
         # acknowledgements and the facilitator's procedural designations.
         self._assessments: dict[str, _Assessment] = {}
@@ -1256,7 +1258,12 @@ class ContextBuilder:
         pushing, and what newly came out. Left to find those in a long log, the
         model mostly restates its own position, so they are pulled out here.
         """
-        public = [m for m in state.chat_log if m.channel == ChatChannel.PUBLIC]
+        # A quip does not reset the point from which this seat needs to see
+        # corrections. Keep the unabridged public timeline in the log layer.
+        public = [
+            m for m in state.chat_log
+            if m.channel == ChatChannel.PUBLIC and m.message_id not in self._quiet_ids
+        ]
         last_own = max((i for i, m in enumerate(public) if m.author_id == player_id), default=-1)
         mine = {m.message_id for m in public if m.author_id == player_id}
         heard = [

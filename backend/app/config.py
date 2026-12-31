@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     # faster than v2 with no failed calls (docs/approach-reset-2026-10.md,
     # sections 2.1b and 6.1).
     werewolf_reasoning_engine: Literal["legacy", "v2", "v3"] = _DEFAULT_REASONING_ENGINE
+    werewolf_social_chat: bool = True
     werewolf_decision_profiles: Literal["off", "matched", "guidance", "full"] = "full"
 
     luna_api_key: str = ""

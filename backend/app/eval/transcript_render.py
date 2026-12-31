@@ -214,10 +214,39 @@ class _Renderer:
         )
         lines += self._roster()
         lines += self._timeline()
+        lines += self._social_history()
         lines += self._decision_history()
         lines += self._system_records()
         lines += self._result()
         return lines
+
+    def _social_history(self) -> list[str]:
+        if not self.t.social_chat:
+            return []
+        lines = ["## 雑談と反応\n"]
+        if not self.t.social_events:
+            return lines + ["雑談枠の投稿なし。\n"]
+        lines.append(
+            "発言IDで本文を参照できます。探りは軽い問いかけです。"
+            "通常発言の返信は明示的な返信先だけを数え、疑いや投票の原因は推定しません。\n"
+        )
+        labels = {"start": "雑談", "play": "軽口", "probe": "探り"}
+        threads: dict[str, list[str]] = {}
+        parents = {}
+        for event in self.t.social_events:
+            mid, root = str(event["message_id"]), str(event["root"])
+            path = threads.setdefault(root, [] if mid == root else [f"{root} 公開発言"])
+            parents[mid] = root
+            lag = f"（作成後に{event['lag']}発言）" if event["lag"] else ""
+            path.append(f"{mid} {labels.get(str(event['kind']), '反応')}{lag}")
+        for msg in self.state.get("chat_log", []):
+            parent = msg.get("reply_to")
+            mid = msg.get("message_id")
+            if msg.get("channel") == "public" and parent in parents and mid not in parents:
+                threads[parents[parent]].append(f"{mid} 通常返信（{parent}宛）")
+        for path in threads.values():
+            lines.append("- " + " → ".join(path))
+        return lines + [""]
 
     def _decision_history(self) -> list[str]:
         if not self.t.trait_profiles:

@@ -122,7 +122,7 @@ class AIPlayerAgent:
             line = await self._generate_with_retry(
                 system, [Message(role="user", content=public)], ReactionLine, max_tokens=160
             )
-        if not line or len(line.public_message.strip()) > 40:
+        if not isinstance(line, ReactionLine) or len(line.public_message.strip()) > 40:
             return ""
         return self._clean(line.public_message.strip(), 40)
 

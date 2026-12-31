@@ -155,6 +155,7 @@ async def run(
         seed=seed,
         recorder=recorder,
         reasoning=reasoning,
+        social_chat=settings.werewolf_social_chat,
         model_decides=model_decides(engine),
         pacing_scale=0.0,
     )

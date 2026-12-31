@@ -16,6 +16,7 @@ for (const name of ["__init__.py", ...(await readdir("../backend/app/engine"))
   "pages/phrasebook.py", "pages/phrases.py", "pages/dialogue.py", "pages/pack.py", "pages/counsel.py", "pages/voices.py",
   "pages/reasoning.py", "pages/solver.py",
   "ai/personalities.py", "ai/decision_profiles.py",
+  "ai/reaction_context.py", "ai/social.py", "ai/social_text.py",
   "ai/board_weights.py", "ai/board_history.py", "ai/ballot_links.py",
   "ai/progression.py", "ai/progression_counts.py", "ai/reassessment.py",
   ...["evidence", "facts", "observations", "perspectives", "timeline",

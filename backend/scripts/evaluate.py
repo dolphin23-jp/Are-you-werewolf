@@ -253,6 +253,7 @@ async def play_game(
         seed=seed,
         recorder=recorder,
         reasoning=reasoning,
+        social_chat=settings.werewolf_social_chat,
         model_decides=model_decides(engine),
         pacing_scale=0.0,
     )
@@ -660,6 +661,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         "provider": provider_name,
         "model": model,
         "reasoning_engine": settings.werewolf_reasoning_engine,
+        "social_chat": bool(runs and runs[0].transcript.social_chat),
         "decision_profiles": settings.werewolf_decision_profiles
         if settings.werewolf_reasoning_engine == "v3" else "off",
         "commit": commit,
