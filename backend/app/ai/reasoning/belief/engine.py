@@ -58,9 +58,10 @@ from app.ai.reasoning.belief.utility import (
 from app.ai.reasoning.facts import MEDIUM_RESULT, PublicFactLedger, PublicResultFact
 from app.ai.reasoning.observations import ObservationSet, PublicVerdict
 from app.ai.reasoning.perspectives import Perspective
-from app.ai.reasoning.solver.backend import Certainty, has_role
+from app.ai.reasoning.solver.backend import Certainty, Hypothesis, has_role, not_role
 from app.ai.reasoning.solver.queries import RoleSolver
 from app.ai.reasoning.timeline import find_timeline_conflicts
+from app.ai.seer_evaluation import Reading, read_seers
 from app.engine.roles import ROLE_DEFINITIONS, RoleName, Team
 from app.engine.state import GameState
 
@@ -173,6 +174,7 @@ class BeliefEngine:
         )
         self.verification = Plan()
         self.plan = Plan()
+        self._readings: dict[str, Reading] = {}
         self.review_note = ""
         self._seen:dict[str,int]={}
         self.links: dict[str, list[Link]] = {}
@@ -278,6 +280,7 @@ class BeliefEngine:
         # Retractions and corrections happen mid-game, and a reason that outlives
         # its fact is the same failure as a misremembered vote, only quieter.
         self.synchronise_public_facts(ledger, observations)
+        self._readings = read_seers(board) if board is not None else {}
         self._derive_verdict_evidence(ledger, observations)
         self._derive_claim_evidence(ledger)
         self._derive_majority_pressure(ledger)
@@ -384,6 +387,8 @@ class BeliefEngine:
                 PUBLISHED_BLACK_WEIGHT if result.is_werewolf else PUBLISHED_WHITE_WEIGHT
             )
             weight = base * self._claimant_weight_factor(result.claimant_id)
+            if result.result_type == "seer" and result.claimant_id in self._readings:
+                weight *= self._readings[result.claimant_id].influence
             record = EvidenceRecord(
                 evidence_id=(
                     f"verdict:{result.claimant_id}:{result.result_type}:"
@@ -719,6 +724,33 @@ class BeliefEngine:
             outlook = estimate(board, solver, self.state, self.traits)
             if outlook and self._self_role is not None:
                 self.verification = verification_plan(board, self.state.player_id, self._self_role)
+                can_compare = (
+                    outlook.wolves >= 2
+                    and 2 * outlook.wolves < len(self._alive_ids) - 2
+                    and not board.runoff_candidates
+                    and not any(
+                        certainties.get(p) == RoleCertainty.CONFIRMED for p in self._alive_ids
+                    )
+                )
+                # A spare rope in the leading deal can disappear in another
+                # feasible deal. Honour the same cut timing used by guidance.
+                cut = Plan()
+                if can_compare and outlook.worst <= 0 and self._readings:
+                    cut = seer_cut(
+                        board, self.state.player_id, solver, self.state, self.traits, outlook
+                    )
+
+                def feasible(p: str | None) -> bool:
+                    world = Hypothesis()
+                    if p is None:
+                        for claimant in self._readings:
+                            world &= not_role(claimant, RoleName.SEER)
+                    else:
+                        world &= has_role(p, RoleName.SEER)
+                        for target, black in self._readings[p].verdicts.items():
+                            world &= (has_role if black else not_role)(target, RoleName.WEREWOLF)
+                    return solver.is_possible(world)
+
                 self.plan = village_plan(
                     board,
                     self.state.player_id,
@@ -731,22 +763,12 @@ class BeliefEngine:
                     ),
                     fox_possible=outlook.fox_weight > 0,
                     one_wolf=outlook.wolves == 1 and bool(outlook.fox),
+                    readings=self._readings,
+                    pressure=can_compare and (outlook.margin <= 0 or bool(cut.targets)),
+                    feasible=feasible,
                 )
-                # With no spare execution, do not announce a seer cut and
-                # then vote on the untested black of that same claimant.
-                if (
-                    not self.plan.targets
-                    and outlook.margin <= 0
-                    and outlook.wolves >= 2
-                    and 2 * outlook.wolves < len(self._alive_ids) - 2
-                    and not board.runoff_candidates
-                    and not any(
-                        certainties.get(p) == RoleCertainty.CONFIRMED for p in self._alive_ids
-                    )
-                ):
-                    self.plan = seer_cut(
-                        board, self.state.player_id, solver, self.state, self.traits, outlook
-                    )
+                if not self.plan.targets and outlook.margin <= 0:
+                    self.plan = cut
             if outlook:
                 self.link_context = (outlook, solver, persuasion(board, self.state, self.traits))
         self._switch_cost = self.traits.switching_cost
@@ -838,6 +860,8 @@ class BeliefEngine:
         trust: dict[str, float] = {}
         for claim in ledger.co_declarations():
             base = self.state.source_trust.get(claim.player_id, 0.0)
+            if claim.claimed_role == RoleName.SEER and claim.player_id in self._readings:
+                base += self._readings[claim.player_id].credit
             contested = sum(
                 1
                 for other in ledger.co_declarations()

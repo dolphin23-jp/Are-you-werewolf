@@ -6,6 +6,7 @@ import random
 from collections import Counter
 
 from app.ai.execution_plan import verification_plan, village_plan
+from app.ai.seer_evaluation import read_seers
 from app.engine.game import GameController
 from app.engine.roles import RoleName as Role
 from app.engine.state import ChatChannel, ChatMessage, DeathCause
@@ -295,7 +296,9 @@ class Bots:
         agreed = self.team.vote(pid, choices)
         if agreed:
             return agreed
-        choices = village_plan(self.state, pid, self._role(pid)).shortlist(choices)
+        readings = read_seers(self.state)
+        plan = village_plan(self.state, pid, self._role(pid), readings=readings)
+        choices = plan.shortlist(choices)
         # Use each player's public evidence, personal preferences and allies.
         # Pending ballots stay secret until the controller publishes the tally.
         state = self.state
@@ -312,6 +315,8 @@ class Bots:
         for r in state.public_result_claims:
             if r.target_id in scores:
                 weight = 6 if r.claimant_id == pid else self.rng.uniform(0.4, 2.6)
+                if r.result_type == "seer" and r.claimant_id in readings and r.claimant_id != pid:
+                    weight *= readings[r.claimant_id].influence
                 scores[r.target_id] += weight if r.is_werewolf else -weight
             if r.is_werewolf and r.target_id == pid and r.claimant_id in scores:
                 scores[r.claimant_id] += 3

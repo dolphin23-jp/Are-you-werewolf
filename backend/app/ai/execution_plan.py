@@ -6,8 +6,10 @@ Keep the suspect ranking intact: an excellent wolf suspect can be a bad ballot.
 
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.ai.seer_evaluation import Reading, compare_executions, no_spare_rope, read_seers
 from app.engine.roles import ROLE_DEFINITIONS, Team
 from app.engine.roles import RoleName as R
 from app.engine.state import ChatChannel, GameState
@@ -96,6 +98,9 @@ def village_plan(
     nonwolves: frozenset[str] = frozenset(),
     fox_possible: bool = True,
     one_wolf: bool = False,
+    readings: dict[str, Reading] | None = None,
+    pressure: bool | None = None,
+    feasible: Callable[[str | None], bool] | None = None,
 ) -> Plan:
     if ROLE_DEFINITIONS[role].team != Team.VILLAGE or len(state.players) != 17:
         return Plan()
@@ -158,6 +163,56 @@ def village_plan(
     declared = _plausible_lw(state, alive)
     possible_black = (live_blacks - nonwolves - cleared) | confirmed
     risk = declared | (possible_black if last or one_wolf else set())
+    # Compare seer cuts with disputed blacks only when a spare rope is
+    # unlikely. Never pre-empt a private wolf, an LW hold or a runoff.
+    if (
+        len(seers) >= 2
+        and role != R.SEER
+        and not state.runoff_candidates
+        and not (declared or confirmed or last or one_wolf)
+        and (pressure if pressure is not None else no_spare_rope(state))
+    ):
+        views = readings if readings is not None else read_seers(state)
+        checks = {
+            r.target_id: r.is_werewolf
+            for r in state.medium_records
+            if role == R.MEDIUM and r.medium_id == pid
+        }
+        never_black = (
+            nonwolves
+            | cleared
+            | {pid}
+            | {d.player_id for d in state.death_records if d.cause != D.EXECUTED}
+        )
+
+        def possible(p: str | None) -> bool:
+            if p is not None:
+                results = views[p].verdicts
+                if sum(results.values()) > ROLE_DEFINITIONS[R.WEREWOLF].count:
+                    return False
+                if any(
+                    (black and t in never_black) or (t in checks and checks[t] != black)
+                    for t, black in results.items()
+                ):
+                    return False
+            return feasible is None or feasible(p)
+
+        candidates = (seers | (possible_black - set(claims))) & (legal - cleared)
+        comparison = compare_executions(views, candidates, possible=possible)
+        target = comparison.preferred()
+        if target:
+            name = state.players[target].name
+            if target in views:
+                reasons = views[target].reasons
+                basis = f"{reasons[0]}。" if views[target].credit < 0 and reasons else ""
+                return Plan(
+                    frozenset({target}),
+                    f"占い切りは{name}。{basis}真を失う危険と各視点で黒を吊れる見込みを比較。",
+                )
+            return Plan(
+                frozenset({target}),
+                f"各占い視点で比較し、真占いを失う危険を避けて黒候補の{name}を吊る。",
+            )
     if not (risk & legal) or (confirmed and not confirmed <= risk):
         return Plan()
     # A white in one story need not be clear of fox in another. Prefer

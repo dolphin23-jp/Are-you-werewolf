@@ -17,6 +17,7 @@ from app.ai.reasoning.belief.utility import (
     execution_utility,
     guard_utility,
 )
+from app.ai.seer_evaluation import Reading, read_seers
 from app.ai.village import priorities
 from app.engine.game import GameController
 from app.engine.phases import Phase
@@ -90,7 +91,9 @@ class HistoryBots(Bots):
                 calls[actor] = (target, 1)
         return calls
 
-    def _assessment(self, pid: str) -> tuple[UtilityInputs, dict[str, _Evidence]]:
+    def _assessment(
+        self, pid: str, readings: dict[str, Reading] | None = None
+    ) -> tuple[UtilityInputs, dict[str, _Evidence]]:
         """Keep public pressure separate from what this particular seat knows."""
         state = self.state
         role = self._role(pid)
@@ -128,11 +131,17 @@ class HistoryBots(Bots):
                         "自分の占いで" + ("黒" if result.is_werewolf else "白"), result.is_werewolf
                     )
 
+        if readings is None:
+            readings = read_seers(state)
         claims = {c.player_id: c.claimed_role for c in state.co_declarations}
         trust: dict[str, float] = {}
         for claimant, claim in claims.items():
             trust[claimant] = 0.35 if claim in (Role.SEER, Role.MEDIUM, Role.FREEMASON) else 0
             evidence[claimant].reasons.append(ROLE_DEFINITIONS[claim].label_ja + "CO")
+
+        for p, reading in readings.items():
+            trust[p] += 0.3 * reading.credit
+            evidence[p].reasons.extend(reading.reasons)
 
         # A unilateral claim cannot undermine a mutually identified pair.
         pairs = [
@@ -168,7 +177,10 @@ class HistoryBots(Bots):
             if target not in alive or (author, target) in sources or trust.get(author, 0) < 0:
                 continue
             sources.add((author, target))
-            suspicion[target] += 1.3 if r.is_werewolf else -0.7
+            scale = (
+                readings[author].influence if author in readings and r.result_type == "seer" else 1
+            )
+            suspicion[target] += scale * (1.3 if r.is_werewolf else -0.7)
             verdict = "黒" if r.is_werewolf else "白"
             evidence[target].add(
                 f"{self._name(author)}の{verdict}判定", r.is_werewolf == follows_suspicion
@@ -344,7 +356,8 @@ class HistoryBots(Bots):
     def _choose(self, pid: str, choices: list[str], action: str) -> str:
         state = self.state
         rng = self._decision_rng(pid, action)
-        inputs, evidence = self._assessment(pid)
+        readings = read_seers(state)
+        inputs, evidence = self._assessment(pid, readings)
         utility = _UTILITIES[action]
         scores = {p: utility(inputs, p) for p in choices}
         if action in ("divine", "guard"):
@@ -377,7 +390,7 @@ class HistoryBots(Bots):
         if action == "vote":
             self._vote_scores(inputs, scores, evidence)
             if not self.team.vote(pid, choices):
-                plan = village_plan(state, pid, self._role(pid))
+                plan = village_plan(state, pid, self._role(pid), readings=readings)
                 if plan.targets.intersection(choices):
                     choices = plan.shortlist(choices)
                     scores = {q: scores[q] for q in choices}

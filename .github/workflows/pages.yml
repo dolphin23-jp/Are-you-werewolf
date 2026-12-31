@@ -8,6 +8,7 @@ on:
       - 'backend/app/pages/**'
       - 'backend/app/ai/board_signals.py'
       - 'backend/app/ai/execution_plan.py'
+      - 'backend/app/ai/seer_evaluation.py'
       - 'backend/app/ai/village.py'
       - 'backend/app/ai/reasoning/belief/utility.py'
       - 'frontend/**'
