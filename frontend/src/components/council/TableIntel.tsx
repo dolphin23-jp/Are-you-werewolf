@@ -1,3 +1,4 @@
+import {Clock} from "./Clock";
 import { useState } from "react";
 import { type GameView, ROLE_LABELS } from "../../api/types";
 import { crew, actionName, recordTime, type Intel, type TableRecord } from "./intelRecords";
@@ -22,13 +23,15 @@ interface RecordProps {
   onInspect: (id: string) => void;
 }
 
-export function TableRibbon({ view, intel, onInspect, onOpen, onStrategy, onQuestion }: RecordProps & { onOpen: () => void; onStrategy: () => void; onQuestion: (id:string) => void }) {
+export function TableRibbon({ view, intel, onInspect, onOpen, onMap, onStrategy, onQuestion }: RecordProps & { onMap:()=>void; onOpen: () => void; onStrategy: () => void; onQuestion: (id:string) => void }) {
   const { personal, reports, name, describe } = intel;
   const me = view.your_player_id;
   const group = view.your_role === "werewolf" || view.your_role === "freemason";
   const newest = personal.filter(r => r.night === personal[0]?.night);
   const rows = [...newest, ...reports, ...personal.slice(newest.length)];
   return <div className="intel-bar" aria-label="円卓の記録" role="group">
+    <Clock view={view}/>
+    <button type="button" className="map-open" aria-haspopup="dialog" onClick={onMap}>推理盤</button>
     <button className="intel-open" type="button" onClick={onOpen} aria-label="円卓の記録を開く" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6"
         strokeLinejoin="round" aria-hidden="true">

@@ -1,3 +1,4 @@
+import {deathNotice} from "../council/deathNotice";
 import { type ChatMessage, type DebugView, ROLE_LABELS } from "../../api/types";
 import { deathLabel } from "../council/records";
 
@@ -6,6 +7,8 @@ export interface ReplayFrame {
   title: string;
   lines: string[];
   speaker?: string;
+  channel?: ChatMessage["channel"];
+  quote?: string | null;
   deaths?: string[];
 }
 
@@ -19,14 +22,14 @@ export function replayFrames(game: DebugView): ReplayFrame[] {
   const say = (chapter: string, m: ChatMessage) => {
     const speaker = game.players.find(p => p.player_id === m.author_id);
     frames.push({
-      chapter, speaker: m.author_id,
+      chapter, speaker: m.author_id, channel:m.channel, quote:m.quote,
       title: channels[m.channel] + " · " + name(m.author_id) + (speaker ? "（" + ROLE_LABELS[speaker.role] + "）" : ""),
       lines: [m.content],
     });
   };
   const died = (ids: string[]) => ids.map(id => {
     const p = game.players.find(p => p.player_id === id);
-    return name(id) + (p ? "　" + deathLabel(p, true) : "");
+    return p ? deathNotice(game,p)+" · "+deathLabel(p,true) : name(id);
   });
   // Older games lack last_resolved_night. Never add a dawn after a decisive execution.
   const lastNight = game.last_resolved_night ?? Math.max(game.day - 1,

@@ -73,8 +73,7 @@ def test_discussion_runs_without_waiting_when_human_is_dead():
 
     assert response.status_code == 200
     assert any(
-        message.author_id != session.human_id
-        for message in session.controller.state.chat_log
+        message.author_id != session.human_id for message in session.controller.state.chat_log
     )
     view = client.get(f"/api/games/{session_id}/view").json()
     assert view["awaiting_your_speech"] is False
@@ -116,9 +115,7 @@ def test_discussion_can_be_paused_without_an_active_generation_task():
     response = client.post("/api/games", json={"human_name": "Reader", "seed": 18})
     session_id = response.json()["session_id"]
 
-    response = client.post(
-        f"/api/games/{session_id}/discussion-control", json={"action": "pause"}
-    )
+    response = client.post(f"/api/games/{session_id}/discussion-control", json={"action": "pause"})
 
     assert response.status_code == 200
     view = client.get(f"/api/games/{session_id}/view").json()
@@ -129,9 +126,7 @@ def test_discussion_control_rejects_unknown_actions():
     response = client.post("/api/games", json={"human_name": "Reader", "seed": 19})
     session_id = response.json()["session_id"]
 
-    response = client.post(
-        f"/api/games/{session_id}/discussion-control", json={"action": "rewind"}
-    )
+    response = client.post(f"/api/games/{session_id}/discussion-control", json={"action": "rewind"})
 
     assert response.status_code == 400
 
@@ -295,12 +290,14 @@ def test_public_view_conceals_night_death_cause():
 
     public = client.get(f"/api/games/{session_id}/view").json()
     debug = client.get(f"/api/games/{session_id}/debug").json()
-    assert next(item for item in public["players"] if item["player_id"] == "p1")[
-        "death_cause"
-    ] == "night_death"
-    assert next(item for item in debug["players"] if item["player_id"] == "p1")[
-        "death_cause"
-    ] == "cursed"
+    assert (
+        next(item for item in public["players"] if item["player_id"] == "p1")["death_cause"]
+        == "night_death"
+    )
+    assert (
+        next(item for item in debug["players"] if item["player_id"] == "p1")["death_cause"]
+        == "cursed"
+    )
 
 
 def test_analysis_transcript_is_available_only_after_game_over():
@@ -322,3 +319,25 @@ def test_analysis_transcript_is_available_only_after_game_over():
     assert len(body["names"]) == 17
     assert len(body["roles"]) == 17
     assert body["final_state"]["phase"] == "game_over"
+
+
+def test_resume_preserves_human_countdown():
+    sid = client.post("/api/games", json={"human_name": "Reader", "seed": 18}).json()["session_id"]
+    session = get_session_store().get(sid)
+    assert session is not None
+    session.discussion_round = DiscussionRoundState(
+        day=1,
+        order=[],
+        awaiting_human=True,
+        awaiting_since=time.time() - 10,
+    )
+    url = f"/api/games/{sid}/"
+    client.post(url + "discussion-control", json={"action": "pause"})
+    assert session.paused_reply_at is not None
+    session.paused_reply_at -= 120
+    session.discussion_round.awaiting_since = time.time() - 130
+    client.post(url + "pass-turn")
+    client.post(url + "discussion-control", json={"action": "resume"})
+    view = client.get(url + "view").json()
+    assert view["awaiting_your_speech"]
+    assert 34 <= view["speech_wait_remaining_seconds"] <= 36

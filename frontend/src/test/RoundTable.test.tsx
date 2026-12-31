@@ -23,7 +23,7 @@ describe("Round table", () => {
     useGameStore.setState({ sessionId: "s1", view: makeView({ day: 0, phase: "dawn", players }) });
     render(<MainGameScreen />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("1日目");
-    expect(screen.getByText(/Saburo が犠牲/)).toBeInTheDocument();
+    expect(screen.getByText("初日犠牲者（Saburo）が死亡しました")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Saburo・死亡の詳細" })).toBeEnabled();
   });
 

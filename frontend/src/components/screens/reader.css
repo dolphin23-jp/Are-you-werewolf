@@ -1,0 +1,124 @@
+.council-sheet:has(.reader) {
+  width: min(750px, 97vw);
+}
+.council-sheet:has(.reader) .sheet-content {
+  padding: 10px;
+}
+.reader {
+  text-align: left;
+  color: #edeae5;
+  font: 15px/1.8 system-ui;
+  display: flex;
+  flex-direction: column;
+  height: min(77dvh, 850px);
+}
+.read-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.reader :is(button, select, input) {
+  color: #f9ecda;
+  font: 14px system-ui;
+  background: #202d40;
+  border: 1px solid #ab946555;
+  border-radius: 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 5px;
+  cursor: pointer;
+}
+.reader input {
+  grid-column: span 2;
+  font-size: 16px;
+}
+.reader button[aria-pressed="true"] {
+  color: #ffce72;
+  background: #493114;
+}
+.read-count,
+.read-body article > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.read-count {
+  color: #bbcada;
+  padding: 3px;
+}
+.read-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  padding: 0 5px 12px;
+}
+.reader[data-large="true"] .read-body {
+  font-size: 19px;
+}
+.read-body h3 {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 8px;
+  background: #162436;
+  color: #fada96;
+  font: 600 17px var(--mincho);
+  z-index: 1;
+}
+.read-body article {
+  padding: 9px 10px;
+  border-bottom: 1px solid #ffffff1a;
+  border-left: 3px solid #86acce77;
+}
+.read-body article[data-kind="wolf"] {
+  background: #54263255;
+  border-color: #ed9686;
+}
+.read-body article[data-kind="freemason"] {
+  background: #12454055;
+  border-color: #6bdac5;
+}
+.read-body article[data-kind="event"] {
+  background: #44341d55;
+  border-color: #edc585;
+  color: #ffe8ba;
+}
+.read-body article .portrait {
+  width: 30px;
+}
+.read-body b {
+  flex: 1;
+}
+.reader .read-count button,
+.read-body article button {
+  background: transparent;
+  border: none;
+  color: #e7c28b;
+  min-width: 38px;
+}
+.read-body article button {
+  font-size: 20px;
+}
+.read-body article p {
+  margin: 3px 0;
+  white-space: pre-wrap;
+  font: inherit;
+  color: inherit;
+}
+.read-body blockquote {
+  color: #c2cddd;
+  padding-left: 8px;
+  border-left: 2px solid #788599;
+  margin: 5px;
+  font-size: 0.89em;
+}
+@media (max-height: 540px) {
+  .reader {
+    height: calc(90dvh - 80px);
+  }
+  .read-controls {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}

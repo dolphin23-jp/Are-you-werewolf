@@ -364,3 +364,23 @@ def test_withdrawn_night_proposal_restores_the_original_alpha_plan(
     assert browser.view()["your_pack_candidates"] == night["your_pack_candidates"]
     browser.call("resolve-night")
     assert browser.view()["your_pack_attacks"] == [initial]
+
+
+def test_freeze_reply_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    browser = Browser(2, monkeypatch, "history")
+    browser.call("resolve-night")
+    browser.call("start-discussion")
+    for _ in range(32):
+        if browser.view(4)["awaiting_your_speech"]:
+            break
+    before = browser.view(1)
+    assert before["awaiting_your_speech"]
+    browser.call("discussion-control", action="pause")
+    browser.view(120)
+    browser.call("discussion-control", action="pause")
+    browser.call("pass-turn")
+    browser.call("discussion-control", action="resume")
+    after = browser.view()
+    assert before["speech_wait_remaining_seconds"] == after["speech_wait_remaining_seconds"]
+    assert before["speech_wait_token"] == after["speech_wait_token"]
+    assert before["public_chat"] == after["public_chat"]

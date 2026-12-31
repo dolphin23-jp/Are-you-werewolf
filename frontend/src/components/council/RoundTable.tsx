@@ -1,3 +1,5 @@
+import {ballot,social,readings} from "./mapData";
+import {Lines} from "./MapLines";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ROLE_LABELS, type GameView } from "../../api/types";
 import { speechKind } from "../panels/chatLog";
@@ -10,6 +12,7 @@ import "./speechFx.css";
 
 interface Props {
   view: GameView;
+  onMark?:(id:string)=>void;
   onInspect: (id: string) => void;
   onMessage: (id: string) => void;
   intel?: Intel;
@@ -43,7 +46,7 @@ function useSpeech(view: GameView) {
   return messages[index];
 }
 
-export function RoundTable({ view, onInspect, onMessage, children, localMarks, intel = tableIntel(view) }: Props) {
+export function RoundTable({ view, onMark, onInspect, onMessage, children, localMarks, intel = tableIntel(view) }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 900, height: 520 });
   useLayoutEffect(() => {
@@ -76,6 +79,15 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks, i
   const speaker = latest
     ? players.findIndex((p) => p.player_id === latest.author_id) : -1;
   const from = seats[speaker];
+  const hold=useRef<number>();
+  const cancel=()=>window.clearTimeout(hold.current);
+  useEffect(()=>()=>window.clearTimeout(hold.current),[]);
+  const points=Object.fromEntries(players.map((p,i)=>[p.player_id,seats[i]]));
+  const lines = view.phase==="vote_result"
+    ? ballot(view,view.day,Math.max(1,...view.vote_history.filter(x=>x.day===view.day).map(x=>x.round)))
+    : view.phase==="night"?readings(view,true).filter(x=>x.label.includes("候補")):
+      latest?[...social(view),...readings(view,false)].filter(x=>x.source===latest.message_id):[];
+  const target=lines[0]&&points[lines[0].to];
   const bubble = speechLayout(rx, ry, size, from);
 
   return (
@@ -83,6 +95,7 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks, i
       <div className="table-stage" ref={stage}>
         <div className="table-origin">
           <div className="table-wood" style={{ width: rx * 1.96, height: ry * 1.96 }} />
+          <Lines points={points} size={size} edges={lines} opacity={view.phase==="vote_result" ? .85 : .76} skip={view.discussion_paused}/>
           {players.map((player, i) => {
             const { player_id: id, name, alive } = player;
             const me = id === view.your_player_id;
@@ -106,10 +119,15 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks, i
                 data-toward={x < 0 ? "left" : "right"} data-upper={y < 0} data-axis={Math.abs(x) < rx * .3} data-executed={player.death_cause === "executed"}
                 data-alive={alive} data-fallen={justDied || undefined} data-me={me} data-speaking={speaker === i}
                 data-speech={speaker === i ? kind : undefined}
-                style={{ left: x, top: y, width: diameter, height: diameter }} data-small={diameter < 53}
+                style={{ left: x, top: y, width: diameter, height: diameter, "--lean":(target&&target.x<x?-3:3)+"px","--tilt":(target&&target.x<x?-5:5)+"deg" } as CSSProperties} data-small={diameter < 53}
+                data-seat-role={me?view.your_role:undefined} data-directed={Boolean(from&&target&&speaker===i)} data-receives={Boolean(latest&&lines.some(e=>e.to===id))}
+                onPointerDown={e=>{if(onMark&&e.button===0){cancel();hold.current=window.setTimeout(()=>onMark(id),550);}}}
+                onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
+                onContextMenu={e=>{if(onMark)e.preventDefault();}}
                 onClick={() => onInspect(id)}
               >
                 {live && speaker === i && <span className="seat-signal" key={latest.message_id} aria-hidden="true" />}
+                {view.phase==="vote_result"&&lines.some(l=>l.to===id)&&<span className="seat-votes">{lines.filter(l=>l.to===id).length}票</span>}
                 <Portrait playerId={id} className="seat-face" />
                 <span className="seat-name">
                   {team && <b aria-hidden="true">{team === "アルファ" ? "α" : team === "相方" ? "共" : "狼"}</b>}
@@ -122,7 +140,7 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks, i
                   : role ? <span className="seat-status" title={ROLE_LABELS[role] + "CO"}>{ROLE_LABELS[role][0]}CO</span>
                   : null}
                 {marks[id] && <span className="seat-mark" data-mark={marks[id]} aria-label={"自分用の印・" + marks[id]}>
-                  {marks[id] === "白寄り" ? "○" : marks[id] === "黒寄り" ? "●" : "!"}
+                  {marks[id] === "白寄り" ? "○" : marks[id] === "黒寄り" ? "●" : marks[id]==="要注意"?"!":marks[id][0]}
                 </span>}
               </button>
             );

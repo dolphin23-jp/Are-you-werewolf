@@ -173,6 +173,7 @@ class _Session:
         self.paused = False
         self.waiting = False
         self.due = 0.0
+        self.frozen_seconds = 0.0
 
     def _night(self, now: float) -> None:
         # A living player always gets the night screen. Ability-free nights
@@ -309,7 +310,11 @@ class _Session:
             awaiting_your_speech=self.waiting,
             discussion_paused=self.paused,
             discussion_progress={"spoken": self.spoken, "total": len(self.speakers)},
-            speech_wait_remaining_seconds=math.ceil(self.due - now) if self.waiting else 0,
+            speech_wait_remaining_seconds=math.ceil(
+                self.frozen_seconds if self.paused else self.due - now
+            )
+            if self.waiting
+            else 0,
             speech_wait_token=f"{state.day}:{self.spoken}" if self.waiting else None,
             ai_budget_exhausted=False,
             ai_cost_usd=None,
@@ -412,6 +417,7 @@ class _Session:
             self._queue_question(self.game.state.chat_log[-1])
             self.waiting = False
             self.due = now + TURN_SECONDS
+            self.frozen_seconds = TURN_SECONDS
         else:
             message = self.game.state.chat_log[-1]
             self.bots.wolf_seer = self.bots.team.consult(message, self.bots.wolf_seer)
@@ -486,17 +492,24 @@ class _Session:
         elif action == "resolve-votes":
             self._resolve_votes(now)
         elif action == "pass-turn":
-            if self.waiting:
+            if self.waiting and not self.paused:
                 self.waiting = False
                 self._speak(now)
         elif action == "discussion-control":
             mode = body["action"]
             if state.phase != Phase.DISCUSSION or mode not in ("pause", "resume", "step"):
                 raise ValueError("議論の操作が無効です")
-            self.waiting = False
-            self.paused = mode != "resume"
-            if mode != "pause":
+            if mode == "pause" and not self.paused:
+                self.frozen_seconds = max(0.0, self.due - now)
+                self.paused = True
+            elif mode == "resume" and self.paused:
+                self.paused = False
+                self.due = now + self.frozen_seconds
+            elif mode == "step" and self.spoken < len(self.speakers):
+                self.paused = True
+                self.waiting = False
                 self._speak(now)
+                self.frozen_seconds = TURN_SECONDS
         else:
             raise ValueError("不明な操作です")
         return {"ok": True}

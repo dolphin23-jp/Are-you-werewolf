@@ -240,13 +240,13 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
 
   useEffect(() => {
     setCountdown({ token: waitToken, seconds });
-    if (!awaiting) return;
+    if (!awaiting || view.discussion_paused) return;
     const timer = window.setInterval(
       () => setCountdown((current) => ({ ...current, seconds: Math.max(0, current.seconds - 1) })),
       1000,
     );
     return () => window.clearInterval(timer);
-  }, [awaiting, waitToken, seconds]);
+  }, [awaiting, waitToken, seconds, view.discussion_paused]);
 
   // Auto-pass at most once per wait. Keying off the server's token rather than a
   // boolean matters because the 2.5s poll re-runs this effect: a wait that stays at

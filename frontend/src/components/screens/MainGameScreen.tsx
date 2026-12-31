@@ -1,4 +1,9 @@
-import { useEffect, useState } from "react";
+import {deathNotice} from "../council/deathNotice";
+import {Board,type Snapshot} from "../council/Map";
+import {noteKey,readNote} from "../council/records";
+import type {Layer} from "../council/mapData";
+import "../council/map.css";
+import { useLayoutEffect, useEffect, useState } from "react";
 import { endDiscussion, startDiscussion, startNight } from "../../api/client";
 import { PHASE_LABELS, type GameView } from "../../api/types";
 import { SoundButton } from "../../sound/GameSound";
@@ -22,16 +27,15 @@ import { DebugPanel } from "../panels/DebugPanel";
 import { GameOverScreen } from "./GameOverScreen";
 import { useGameStore } from "../../state/gameStore";
 
-type Overlay = "strategy" | "intel" | "tally" | "morning" | "role" | "advance" | { player: string };
+type Overlay = "map" | "strategy" | "intel" | "tally" | "morning" | "role" | "advance" | { player: string };
 
 function announcement(view: GameView) {
   const morning = view.phase === "dawn";
   const names = view.players.filter((p) => !p.alive && (morning
     ? p.death_day === view.day && p.death_cause !== "executed"
     : p.death_day === view.day && p.death_cause === "executed"))
-    .map((p) => p.name).join("、");
-  if (morning) return names ? `${names} が犠牲になりました` : "昨夜の犠牲者はいません";
-  return names ? `${names} が処刑されました` : "処刑された人はいません";
+    .map((p) => deathNotice(view,p)).join("。\n");
+  return names || (morning ? "昨夜の犠牲者はいません" : "処刑された人はいません");
 }
 
 function VoteBreakdown({ view }: { view: GameView }) {
@@ -78,6 +82,22 @@ export function MainGameScreen() {
     typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1050px) and (min-height: 600px)").matches);
   const [largeBook, setLargeBook] = useState(false);
   const [marks, setMarks] = useState<Record<string, string>>({});
+  const [map,setMap]=useState<{layer:Layer;id?:string}>({layer:"投票"});
+  const [entries,save]=useState<Snapshot[]>([]);
+  useLayoutEffect(()=>{
+    if(!view || view.phase==="game_over")return;
+    const title=(dayNumber(view)?dayNumber(view)+"日目 ":"初夜 ")+PHASE_LABELS[view.phase]+(view.phase==="runoff"?" "+view.vote_round:"");
+    const row={view,title,marks:Object.fromEntries(view.players.map(p=>{
+      const key=noteKey(view,p.player_id);
+      return [key,marks[key]??readNote(key).mark];
+    }))};
+    save(old=>{
+      const last=old.at(-1);
+      if(last?.view.session_id!==view.session_id)return [row];
+      return [...(last.title===title?old.slice(0,-1):old),row];
+    });
+  },[view,marks]);
+  function showMap(layer:Layer,id?:string){setMap({layer,id});setOverlay("map");}
   const [focusMessage, setFocusMessage] = useState<{ id: string }>();
   const [privateRequest, setPrivateRequest] = useState<{ turn: string; target?: string }>();
   const [selection, setSelection] = useState<{ id: string; turn: string }>();
@@ -134,7 +154,7 @@ export function MainGameScreen() {
   const morning = <Morning view={view} onInspect={inspect} onMessage={openMessage} />;
 
   return (
-    <main className="council" data-phase={phase} data-journal={journal} data-large-book={largeBook} onPointerMove={(event) => {
+    <main className="council" data-phase={phase} data-frozen={view.discussion_paused} data-journal={journal} data-large-book={largeBook} onPointerMove={(event) => {
       if (event.pointerType !== "mouse") return;
       const style = event.currentTarget.style;
       style.setProperty("--pan-x", `${(0.5 - event.clientX / window.innerWidth) * 18}px`);
@@ -154,7 +174,7 @@ export function MainGameScreen() {
             <button type="button" className="tool" aria-expanded={journal} aria-controls="handbook" onClick={() => { setJournal(!journal); setLargeBook(false); }}><Icon book />手帳</button>
           </div>
           <div className="phase-info">
-            <h1>{displayDay === 0 ? "初夜" : <>{displayDay}日目<span>✦</span>{PHASE_LABELS[phase]}</>}</h1>
+            <h1>{displayDay === 0 ? "初夜" : <>{displayDay}日目<span>✦</span>{view.discussion_paused?"停止中":PHASE_LABELS[phase]}</>}</h1>
             <div>
               <span className={`connection-dot connection-dot--${connected ? "on" : "off"}`}
                 title={connected ? "接続中" : "再接続中"} /> 生存 {alive} / {view.players.length}
@@ -169,20 +189,20 @@ export function MainGameScreen() {
             </button>}
           </div>
         </header>
-        <TableRibbon onStrategy={() => setOverlay("strategy")} onQuestion={openMessage} view={view} intel={intel} onInspect={inspect} onOpen={() => setOverlay("intel")} />
+        <TableRibbon onMap={()=>showMap(view.vote_history.length?"投票":"履歴")} onStrategy={() => setOverlay("strategy")} onQuestion={openMessage} view={view} intel={intel} onInspect={inspect} onOpen={() => setOverlay("intel")} />
       </div>
       <div className="council-alerts">
         <AiBudgetNotice exhausted={view.ai_budget_exhausted} costUsd={view.ai_cost_usd} />
         {error && <p className="error-text" role="alert">{error}</p>}
       </div>
-      <RoundTable intel={intel} localMarks={marks} key={turn} view={view} onInspect={inspect} onMessage={openMessage}>
+      <RoundTable onMark={id=>showMap("推理",id)} intel={intel} localMarks={marks} key={turn} view={view} onInspect={inspect} onMessage={openMessage}>
         <NightActionPanel selection={selected} onOpenPrivate={() => openPrivate()}
           onOpenRecords={() => setOverlay("role")} />
         <VotePanel selection={selected} />
         {(phase === "dawn" || phase === "vote_result") &&
           <div className="phase-announcement">
             <PhaseSeal phase={phase} />
-            <p>{announcement(view)}</p>
+            <p className="death-announcement" role="status" tabIndex={0}>{announcement(view)}</p>
             {result && <button type="button" className="personal-result" aria-label={intel.describe(result)}
               onClick={() => inspect(result.target)}>
               <Lock />
@@ -198,6 +218,7 @@ export function MainGameScreen() {
               onClick={() => setOverlay("morning")}>朝のまとめ・夜の記録</button>}
             {phase === "vote_result" && <button type="button" className="tally-link"
               onClick={() => { setOverlay("tally"); }}>投票の内訳を見る</button>}
+            {phase==="vote_result"&&<button type="button" className="tally-link" onClick={()=>showMap("投票")}>投票の矢印を見る ›</button>}
           </div>}
         {phase === "discussion" && <p className="waiting-text">発言を待っています…</p>}
       </RoundTable>
@@ -222,10 +243,17 @@ export function MainGameScreen() {
           focusMessage={focusMessage} onInspect={inspect} />
       </div>
       {overlay && <Sheet key={typeof overlay === "string" ? overlay : overlay.player} title={
-        overlay === "strategy" ? "仲間の作戦ボード" : overlay === "intel" ? "円卓の記録" : overlay === "tally" ? `${day}日目の投票結果` :
+        overlay === "map" ? "円卓の推理盤" : overlay === "strategy" ? "仲間の作戦ボード" : overlay === "intel" ? "円卓の記録" : overlay === "tally" ? `${day}日目の投票結果` :
         overlay === "morning" ? "朝のまとめ" : overlay === "role" ? "あなたの役職・夜の記録" :
           overlay === "advance" ? "議論を終了しますか？" : "参加者の記録"
       } onDismiss={() => setOverlay(null)}>
+        {overlay==="map"&&entries.length>0&&<Board entries={entries} initial={map.layer} selected={map.id}
+          mark={(id,mark)=>{
+            const key=noteKey(view,id);
+            try{sessionStorage.setItem(key,JSON.stringify({...readNote(key),mark}));}
+            catch{setError("印を保存できませんでした");}
+            setMarks(old=>({...old,[key]:mark}));
+          }} inspect={inspect} message={openMessage}/>}
         {overlay === "strategy" && <Strategy view={view} onChat={() => openPrivate()} />}
         {overlay === "intel" && <TableRecords view={view} intel={intel} onInspect={inspect} onMessage={openMessage} />}
         {overlay === "tally" && <VoteBreakdown view={view} />}

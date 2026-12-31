@@ -1,3 +1,4 @@
+import {deathNotice} from "./deathNotice";
 import type { GameView } from "../../api/types";
 import { displayDay, deathDay } from "./publicDay";
 import { Portrait } from "./Portrait";
@@ -24,6 +25,7 @@ export function Morning({ view, onInspect, onMessage }: {
       {executed ? <>{person(executed.player_id)}{tally.length > 0 && <span>{tally.length}票</span>}</> : "なし"}
     </div>}
     <div><small>朝の犠牲者</small>{night.length ? night.map(p => person(p.player_id)) : "なし"}</div>
+    {[...(executed?[executed]:[]),...night].map(p=><p key={p.player_id}>{deathNotice(view,p)}</p>)}
     {day > 1 && <p>昨夜の犠牲者から襲撃と呪殺の区別はできません。</p>}
     {reports.length > 0 && <h3>今日の公開判定</h3>}
     {reports.map((c, i) => {

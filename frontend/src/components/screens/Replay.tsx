@@ -1,3 +1,4 @@
+import { Reader } from "./Reader";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { playCue } from "../../sound/audio";
 import { getDebugView } from "../../api/client";
@@ -75,12 +76,14 @@ function Playback({ game }: { game: DebugView }) {
 
 export function Replay({ view }: { view: GameView }) {
   const [game, setGame] = useState<DebugView>();
+  const [reading,setReading] = useState(false);
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   if (view.phase !== "game_over") return null;
 
-  async function start() {
+  async function start(read=false) {
+    setReading(read);
     if (game) {
       setOpen(true);
       return;
@@ -106,9 +109,10 @@ export function Replay({ view }: { view: GameView }) {
     <button className="btn replay-open" disabled={loading} onClick={() => void start()}>
       {loading ? "記録を読込中…" : "▶ 試合をリプレイ"}
     </button>
+    <button className="btn replay-open" disabled={loading} onClick={()=>void start(true)}>対戦ログを読む</button>
     {failed && <p role="alert">試合記録を取得できません。もう一度お試しください。</p>}
-    {open && game && <Sheet title="試合リプレイ" onDismiss={() => setOpen(false)}>
-      <Playback game={game} />
+    {open && game && <Sheet title={reading?"対戦ログ":"試合リプレイ"} onDismiss={() => setOpen(false)}>
+      {reading ? <Reader game={game} me={view.your_player_id}/> : <Playback game={game} />}
     </Sheet>}
   </>;
 }

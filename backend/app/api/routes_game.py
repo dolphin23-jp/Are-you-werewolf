@@ -248,9 +248,7 @@ def get_view(session_id: str, player_id: str | None = Query(default=None)) -> di
     view = session.controller.get_player_view(viewer)
     round_state = session.discussion_round
     settings = get_settings()
-    awaiting = bool(
-        round_state and round_state.awaiting_human and viewer == session.human_id
-    )
+    awaiting = bool(round_state and round_state.awaiting_human and viewer == session.human_id)
     view["night_resolving"] = session.night_resolving
     view["awaiting_your_speech"] = awaiting
     view["discussion_paused"] = bool(
@@ -271,7 +269,7 @@ def get_view(session_id: str, player_id: str | None = Query(default=None)) -> di
     # so a wait that lingers at zero cannot turn into a stream of pass requests.
     view["speech_wait_token"] = None
     if awaiting and round_state is not None and round_state.awaiting_since is not None:
-        elapsed = time.time() - round_state.awaiting_since
+        elapsed = (session.paused_reply_at or time.time()) - round_state.awaiting_since
         view["speech_wait_remaining_seconds"] = max(
             0, int(settings.werewolf_discussion_wait_seconds - elapsed + 0.999)
         )
@@ -319,9 +317,7 @@ async def chat(
                 message_id,
             )
             # Corrections are checked once, in code, for the whole table.
-            session.coordinator.note_human_message(
-                state, author, req.content, message_id
-            )
+            session.coordinator.note_human_message(state, author, req.content, message_id)
         else:
             # Same conversion the coordinator uses, so a human claim becomes the
             # same kind of event whether or not AI players are in the game.
@@ -389,6 +385,9 @@ async def co(
 async def end_discussion(session_id: str) -> OkResponse:
     session = _get_session(session_id)
     _run(session.controller.end_discussion)
+    session.paused_reply_at = None
+    session.discussion_paused = session.discussion_pause_requested = False
+    session.discussion_step_budget = None
     await orchestrator.after_voting_phase_entered(session)
     return OkResponse()
 
@@ -432,6 +431,8 @@ async def start_discussion(session_id: str) -> OkResponse:
 @router.post("/{session_id}/pass-turn", response_model=OkResponse)
 async def pass_turn(session_id: str) -> OkResponse:
     session = _get_session(session_id)
+    if session.discussion_paused or session.discussion_pause_requested:
+        return OkResponse()
     await orchestrator.resume_discussion(session)
     return OkResponse()
 
@@ -439,7 +440,10 @@ async def pass_turn(session_id: str) -> OkResponse:
 @router.post("/{session_id}/discussion-control", response_model=OkResponse)
 async def discussion_control(session_id: str, req: DiscussionControlRequest) -> OkResponse:
     session = _get_session(session_id)
+    current = session.discussion_round
     if req.action == "pause":
+        if current and current.awaiting_human and session.paused_reply_at is None:
+            session.paused_reply_at = time.time()
         session.discussion_pause_requested = True
         task = session.discussion_advance_task
         if task is None or task.done():
@@ -451,5 +455,16 @@ async def discussion_control(session_id: str, req: DiscussionControlRequest) -> 
     session.discussion_pause_requested = False
     session.discussion_paused = False
     session.discussion_step_budget = 1 if req.action == "step" else None
+    frozen = session.paused_reply_at
+    session.paused_reply_at = None
+    if (
+        req.action == "resume"
+        and frozen is not None
+        and current
+        and current.awaiting_human
+        and current.awaiting_since is not None
+    ):
+        current.awaiting_since += time.time() - frozen
+        return OkResponse()
     await orchestrator.resume_discussion(session)
     return OkResponse()

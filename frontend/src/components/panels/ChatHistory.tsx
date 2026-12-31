@@ -1,3 +1,4 @@
+import {deathNotice} from "../council/deathNotice";
 import { Fragment } from "react";
 import type { ChatChannel, ChatMessage, GameView } from "../../api/types";
 import { playCue } from "../../sound/audio";
@@ -47,9 +48,7 @@ function Morning({ view, day }: { view: GameView; day: number }) {
   return <>
     {deaths.filter((p) => p.death_cause === "first_victim").map((p) =>
       <p className="system-message" key={p.player_id}>初日犠牲者（{p.name}）が死亡しました</p>)}
-    {victims.length > 0 && <p className="system-message">
-      {victims.map((p) => p.name).join("、")}が死体となって発見されました
-    </p>}
+    {victims.map(p=><p key={p.player_id} className="system-message">{deathNotice(view,p)}</p>)}
     {day > 1 && !deaths.length &&
       <p className="system-message">昨夜は誰も死体となって発見されませんでした</p>}
   </>;
@@ -151,7 +150,7 @@ export function ChatHistory({
         })}
         {publicEvents && view.players.filter((p) => p.death_day === day && p.death_cause === "executed")
           .map((p) => <p className="system-message" key={p.player_id}>
-            投票の結果、{p.name}が処刑されました
+            {deathNotice(view,p)}
           </p>)}
       </Fragment>;
     })}

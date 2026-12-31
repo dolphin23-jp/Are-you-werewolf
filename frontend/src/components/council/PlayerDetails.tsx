@@ -1,3 +1,5 @@
+import {deathNotice} from "./deathNotice";
+import {choices} from "./mapData";
 import { useState } from "react";
 import { ROLE_LABELS, type VoteRecordEntry } from "../../api/types";
 import { useGameStore } from "../../state/gameStore";
@@ -45,7 +47,7 @@ function PrivateNote({ storageKey, onMark }: { storageKey: string; onMark?: (key
     <section>
       <h4>自分用メモ</h4>
       <div className="player-details__buttons">
-        {["白寄り", "要注意", "黒寄り"].map((mark) => (
+        {choices.map((mark) => (
           <button
             type="button"
             key={mark}
@@ -139,6 +141,7 @@ export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage,
             <Outcome row={r} />
           </p>)}
         </section>}
+        {!player.alive&&<p className="system-message">{deathNotice(view,player)}</p>}
         {messages.length > 0 && (
           <section>
             <h4>{player.alive ? "直近の発言" : "最後の発言"}</h4>

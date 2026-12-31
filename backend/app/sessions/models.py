@@ -59,6 +59,7 @@ class GameSession:
     # User-controlled pacing. A pause request is observed between generated
     # messages, so an in-flight provider request can finish without being cancelled.
     discussion_paused: bool = False
+    paused_reply_at: float | None = None
     discussion_pause_requested: bool = False
     discussion_step_budget: int | None = None
     # This session's own LLM accounting. Every game builds its own provider,
