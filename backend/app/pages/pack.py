@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import random
 
-from app.ai.reasoning.belief.utility import attack_utility
 from app.engine.pack import pack_intent
 from app.engine.phases import Phase
 from app.engine.roles import ROLE_DEFINITIONS, RoleName
@@ -17,8 +16,7 @@ def _preferences(bots: Bots, advisor: str) -> dict[str, float]:
     """A suggestion uses public information and the wolf's own knowledge only."""
     options = [p.player_id for p in bots.state.alive_players() if p.role != RoleName.WEREWOLF]
     if isinstance(bots, HistoryBots):
-        inputs, _ = bots._assessment(advisor)
-        return {p: attack_utility(inputs, p) - bots.retry_cost(p) for p in options}
+        return bots.attack_preferences(advisor, options)
     claimed = {c.player_id for c in bots.state.co_declarations}
     return {p: float(p in claimed) for p in options}
 

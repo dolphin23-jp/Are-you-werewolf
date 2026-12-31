@@ -8,8 +8,7 @@ from app.ai.reasoning.belief.state import PlayerBeliefState
 from app.ai.reasoning.belief.traits import CognitiveTraits
 from app.ai.reasoning.belief.utility import RoleCertainty
 from app.ai.reasoning.facts import PublicFactLedger
-from app.ai.reasoning.solver.backend import has_role
-from app.ai.reasoning.solver.queries import RoleSolver
+from app.ai.reasoning.solver.backend import BeliefSolver, has_role
 from app.engine.roles import RoleName as R
 
 
@@ -26,7 +25,7 @@ def evaluate(
     b: PlayerBeliefState,
     t: CognitiveTraits,
     o: Outlook,
-    solver: RoleSolver,
+    solver: BeliefSolver,
     calls: dict[str, float],
 ) -> dict[str, list[Link]]:
     alive = set(ledger.alive_ids())

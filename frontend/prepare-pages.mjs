@@ -14,12 +14,20 @@ for (const name of ["__init__.py", ...(await readdir("../backend/app/engine"))
   .filter((file) => file.endsWith(".py")).map((file) => "engine/" + file),
   "pages/__init__.py", "pages/bots.py", "pages/session.py", "pages/history_bots.py",
   "pages/phrasebook.py", "pages/phrases.py", "pages/dialogue.py", "pages/pack.py", "pages/counsel.py", "pages/voices.py",
+  "pages/reasoning.py", "pages/solver.py",
+  "ai/board_weights.py", "ai/board_history.py", "ai/ballot_links.py",
+  "ai/progression.py", "ai/progression_counts.py", "ai/reassessment.py",
+  ...["evidence", "facts", "observations", "perspectives", "timeline",
+    "belief/corrections", "belief/engine", "belief/ranking", "belief/state", "belief/traits",
+    "solver/backend", "solver/builder"].map((file) => "ai/reasoning/" + file + ".py"),
+  ...(await readdir("../backend/app/ai/reasoning/solver/rules"))
+    .filter((file) => file.endsWith(".py")).map((file) => "ai/reasoning/solver/rules/" + file),
   "ai/execution_plan.py", "ai/seer_evaluation.py", "ai/board_signals.py", "ai/village.py", "ai/reasoning/belief/utility.py"]) {
   sources["app/" + name] = await readFile("../backend/app/" + name, "utf8");
 }
-// Only the pure scoring modules above run in the browser. The server package
+// Only the listed reasoning modules run in the browser. The server package
 // initializers load providers and solver dependencies that the mock never uses.
-for (const dir of ["ai", "ai/reasoning", "ai/reasoning/belief"]) {
+for (const dir of ["ai", "ai/reasoning", "ai/reasoning/belief", "ai/reasoning/solver"]) {
   sources[`app/${dir}/__init__.py`] = "";
 }
 await writeFile(`${dest}/game.json`, JSON.stringify(sources));

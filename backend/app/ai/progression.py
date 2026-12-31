@@ -14,8 +14,7 @@ from app.ai.execution_plan import Plan
 from app.ai.progression_counts import BOARDS, FIRST_CUT
 from app.ai.reasoning.belief.state import PlayerBeliefState, tiebreak
 from app.ai.reasoning.belief.traits import CognitiveTraits
-from app.ai.reasoning.solver.backend import Hypothesis, RoleCountAmong, has_role
-from app.ai.reasoning.solver.queries import RoleSolver
+from app.ai.reasoning.solver.backend import BeliefSolver, Hypothesis, RoleCountAmong, has_role
 from app.engine.phases import Phase
 from app.engine.roles import RoleName as R
 from app.engine.state import DeathCause, GameState
@@ -51,7 +50,7 @@ class Outlook:
 
 
 def estimate(
-    state: GameState, solver: RoleSolver, belief: PlayerBeliefState, traits: CognitiveTraits
+    state: GameState, solver: BeliefSolver, belief: PlayerBeliefState, traits: CognitiveTraits
 ) -> Outlook | None:
     alive = tuple(state.alive_ids())
     n = len(alive)
@@ -167,7 +166,7 @@ def cut_now(
 def seer_cut(
     state: GameState,
     pid: str,
-    solver: RoleSolver,
+    solver: BeliefSolver,
     belief: PlayerBeliefState,
     t: CognitiveTraits,
     o: Outlook,

@@ -27,6 +27,7 @@ from app.engine.speech_events import RESULT_EVENT_TYPES, ROLE_EVENT_TYPES, Speec
 from app.engine.state import ChatMessage
 from app.pages.bots import Bots
 from app.pages.phrases import PhraseBook, render_line
+from app.pages.reasoning import action_scores, reasoning_note
 
 _UTILITIES = {
     "vote": execution_utility,
@@ -40,6 +41,7 @@ _UTILITIES = {
 class _Evidence:
     """Preserve the transcript's original reasons and the direction of each vote factor."""
 
+    proposal: float = 0.0
     reasons: list[str] = field(default_factory=list)
     support: list[str] = field(default_factory=list)
     opposition: list[str] = field(default_factory=list)
@@ -53,7 +55,6 @@ class HistoryBots(Bots):
     def __init__(self, game: GameController, seed: int | None = None):
         super().__init__(game, seed)
         self.book = PhraseBook(seed)
-        self.choice_seed = seed if seed is not None else self.rng.getrandbits(64)
         self.declared_votes: dict[str, str] = {}
         self._events_at_declaration: dict[str, int] = {}
         # Contains private actions. Only export with the completed match.
@@ -196,7 +197,8 @@ class HistoryBots(Bots):
             calls[target] += weight
             proposals[target].append(self._name(speaker))
         for target, weight in calls.items():
-            suspicion[target] += min(3, weight) * 0.25
+            evidence[target].proposal = min(3, weight) * 0.25
+            suspicion[target] += evidence[target].proposal
             authors = "、".join(proposals[target][:3])
             call = f"{authors}の吊り提案"
             evidence[target].add(call, follows_suspicion, f"{call}（追随材料）")
@@ -347,11 +349,18 @@ class HistoryBots(Bots):
             return 0.0
         return 3.0 * (len(attempts) - 1) + (4.0 if attempts[-1].day == self.state.day - 1 else 0.0)
 
-    def _decision_rng(self, pid: str, action: str) -> random.Random:
-        # Repeated questions and non-binding previews must use the same
-        # tie-break as the decision, without consuming the dialogue RNG.
-        state = self.state
-        return random.Random(f"{self.choice_seed}:{state.day}:{state.vote_round}:{pid}:{action}")
+    @staticmethod
+    def _blend(inferred: float, local: float) -> float:
+        return 0.65 * inferred + 0.35 * local
+
+    def attack_preferences(self, pid: str, options: list[str]) -> dict[str, float]:
+        """Preview an attack with exactly the same evidence as the actual choice."""
+        inputs, _ = self._assessment(pid)
+        inferred = action_scores(self.reasoning.think(pid), "attack")
+        return {
+            p: self._blend(inferred[p], attack_utility(inputs, p)) - self.retry_cost(p)
+            for p in options
+        }
 
     def _choose(self, pid: str, choices: list[str], action: str) -> str:
         state = self.state
@@ -359,9 +368,28 @@ class HistoryBots(Bots):
         readings = read_seers(state)
         inputs, evidence = self._assessment(pid, readings)
         utility = _UTILITIES[action]
-        scores = {p: utility(inputs, p) for p in choices}
+        seat = self.reasoning.think(pid)
+        inferred = action_scores(seat, action)
+        # Keep the mock's dialogue and team cues. Blend rather than adding
+        # the same published verdict at full strength in both assessments.
+        if action == "vote" and inputs.actor_role in (Role.WEREWOLF, Role.FOX):
+            # The village's private persuasion pass doesn't run for these
+            # factions. Keep live calls and apply the cover adjustment once.
+            suspicion = {
+                p: self._blend(
+                    seat.state.public_suspicion_scores.get(p, 0) + evidence[p].proposal,
+                    inputs.public_suspicion.get(p, 0),
+                )
+                for p in inputs.alive_ids
+            }
+            inputs = replace(inputs, public_suspicion=suspicion)
+            scores = {p: utility(inputs, p) for p in choices}
+        else:
+            scores = {p: self._blend(inferred[p], utility(inputs, p)) for p in choices}
         if action in ("divine", "guard"):
-            verify = verification_plan(state, pid, self._role(pid))
+            verify = seat.verification
+            if not verify.targets:
+                verify = verification_plan(state, pid, self._role(pid))
             if verify.targets.intersection(choices):
                 choices = verify.shortlist(choices)
                 scores = {q: scores[q] for q in choices}
@@ -390,7 +418,9 @@ class HistoryBots(Bots):
         if action == "vote":
             self._vote_scores(inputs, scores, evidence)
             if not self.team.vote(pid, choices):
-                plan = village_plan(state, pid, self._role(pid), readings=readings)
+                plan = seat.plan
+                if not plan.targets and not seat.link_context:
+                    plan = village_plan(state, pid, self._role(pid), readings=readings)
                 if plan.targets.intersection(choices):
                     choices = plan.shortlist(choices)
                     scores = {q: scores[q] for q in choices}
@@ -461,6 +491,7 @@ class HistoryBots(Bots):
                 "target": target,
                 "action": action,
                 "reason": "・".join(dict.fromkeys(factors)),
+                "inference": reasoning_note(seat, target, action),
             }
             if action == "vote":
                 facts = evidence[target]

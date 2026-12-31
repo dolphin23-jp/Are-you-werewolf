@@ -238,6 +238,14 @@ class SolverStats:
     constraint_ids: list[str] = field(default_factory=list)
 
 
+class BeliefSolver(Protocol):
+    """The small query surface shared by the server and the browser."""
+
+    def is_possible(self, query: Hypothesis) -> bool: ...
+
+    def assess(self, query: Hypothesis) -> Certainty: ...
+
+
 class ConstraintBackend(Protocol):
     def is_possible(self, query: Hypothesis) -> bool: ...
 

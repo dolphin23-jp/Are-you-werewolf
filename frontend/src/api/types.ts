@@ -232,6 +232,7 @@ export interface DebugView {
     support?: string;
     opposition?: string;
     judgment?: string;
+    inference?: string;
   }[];
   session_id: string;
   phase: Phase;

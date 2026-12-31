@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import random
-from collections import Counter
 
 from app.ai.execution_plan import verification_plan, village_plan
-from app.ai.seer_evaluation import read_seers
 from app.engine.game import GameController
 from app.engine.roles import RoleName as Role
 from app.engine.state import ChatChannel, ChatMessage, DeathCause
 from app.pages.counsel import Counsel
 from app.pages.phrases import PhraseBook
+from app.pages.reasoning import BrowserReasoning, action_scores
 
 
 class Bots:
@@ -23,6 +22,8 @@ class Bots:
         self.pack_target: str | None = None
         self.state = game.state
         self.rng = random.Random(None if seed is None else f"pages-{seed}")
+        self.choice_seed = seed if seed is not None else self.rng.getrandbits(64)
+        self.reasoning = BrowserReasoning(self.state, self.choice_seed)
         self.plans: dict[str, str] = {}
         self.answered: set[str] = set()
         self.used_lines: set[str] = set()
@@ -62,13 +63,23 @@ class Bots:
     def _night_target(
         self, pid: str, action: str, choices: list[str], claims: dict[str, Role]
     ) -> str:
+        seat = self.reasoning.think(pid)
+        scores = action_scores(seat, action)
+
+        def pick(pool: list[str]) -> str:
+            best = max(scores[p] for p in pool)
+            return self.rng.choice([p for p in pool if scores[p] == best])
+
         if action in ("divine", "guard"):
-            choices = verification_plan(self.state, pid, self._role(pid)).shortlist(choices)
+            plan = seat.verification
+            if not plan.targets:
+                plan = verification_plan(self.state, pid, self._role(pid))
+            choices = plan.shortlist(choices)
         if action == "divine":
             seen = {r.target_id for r in self.state.divine_records if r.seer_id == pid}
             fresh = [p for p in choices if p not in seen]
             gray = [p for p in fresh if p not in claims]
-            return self.rng.choice(gray or fresh or choices)
+            return pick(gray or fresh or choices)
         if action == "attack":
             if self.pack_target in choices:
                 return self.pack_target
@@ -77,9 +88,9 @@ class Bots:
                 return proposed
             priority = [p for p in choices if p in claims]
             pool = priority if priority and self.rng.random() < 0.65 else choices
-            return self.rng.choice(pool)
+            return pick(pool)
         priority = [p for p in choices if claims.get(p) in (Role.SEER, Role.MEDIUM)]
-        return self.rng.choice(priority or choices)
+        return pick(priority or choices)
 
     def attack(self) -> None:
         """Commit the AI alpha's decision, once any consultation is over."""
@@ -292,38 +303,32 @@ class Bots:
         self.game.public_result(pid, claim, target, black, source, referenced_day=last)
         return True
 
+    def _decision_rng(self, pid: str, action: str) -> random.Random:
+        # Repeated questions and non-binding previews must use the same
+        # tie-break as the decision, without consuming the dialogue RNG.
+        state = self.state
+        return random.Random(f"{self.choice_seed}:{state.day}:{state.vote_round}:{pid}:{action}")
+
     def _suspect(self, pid: str, choices: list[str]) -> str:
         agreed = self.team.vote(pid, choices)
         if agreed:
             return agreed
-        readings = read_seers(self.state)
-        plan = village_plan(self.state, pid, self._role(pid), readings=readings)
+        seat = self.reasoning.think(pid)
+        plan = seat.plan
+        if not plan.targets and not seat.link_context:
+            plan = village_plan(self.state, pid, self._role(pid))
         choices = plan.shortlist(choices)
-        # Use each player's public evidence, personal preferences and allies.
-        # Pending ballots stay secret until the controller publishes the tally.
-        state = self.state
-        allies = self._allies(pid)
-        scores = {p: self.rng.uniform(0, 4) for p in choices}
-        for p in choices:
-            if p in allies:
-                scores[p] -= 7
-            if self.plans.get(pid) == p:
-                scores[p] += 2
-        for claim in state.co_declarations:
-            if claim.player_id in scores:
-                scores[claim.player_id] -= 3 if claim.claimed_role == Role.FREEMASON else 0.7
-        for r in state.public_result_claims:
-            if r.target_id in scores:
-                weight = 6 if r.claimant_id == pid else self.rng.uniform(0.4, 2.6)
-                if r.result_type == "seer" and r.claimant_id in readings and r.claimant_id != pid:
-                    weight *= readings[r.claimant_id].influence
-                scores[r.target_id] += weight if r.is_werewolf else -weight
-            if r.is_werewolf and r.target_id == pid and r.claimant_id in scores:
-                scores[r.claimant_id] += 3
-        for target, count in Counter(self.plans.values()).items():
-            if target in scores:
-                scores[target] += min(count, 3) * 0.3
-        return max(choices, key=scores.__getitem__)
+        preferred = seat.state.current_execution_target
+        scores = action_scores(seat, "vote")
+        best = max(scores[p] for p in choices)
+        if preferred in choices and scores[preferred] < best:
+            # The engine kept its incumbent despite a small score change.
+            return preferred
+        tied = [p for p in choices if scores[p] == best]
+        previous = self.plans.get(pid)
+        if previous in tied:
+            return previous
+        return self._decision_rng(pid, "vote").choice(tied)
 
     def _reply(self, pid: str) -> ChatMessage | None:
         for msg in reversed(self.state.chat_log):

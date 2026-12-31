@@ -6,11 +6,8 @@ on:
     paths:
       - 'backend/app/engine/**'
       - 'backend/app/pages/**'
-      - 'backend/app/ai/board_signals.py'
-      - 'backend/app/ai/execution_plan.py'
-      - 'backend/app/ai/seer_evaluation.py'
-      - 'backend/app/ai/village.py'
-      - 'backend/app/ai/reasoning/belief/utility.py'
+      - 'backend/app/ai/*.py'
+      - 'backend/app/ai/reasoning/**'
       - 'frontend/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:

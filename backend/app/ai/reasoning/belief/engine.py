@@ -58,8 +58,7 @@ from app.ai.reasoning.belief.utility import (
 from app.ai.reasoning.facts import MEDIUM_RESULT, PublicFactLedger, PublicResultFact
 from app.ai.reasoning.observations import ObservationSet, PublicVerdict
 from app.ai.reasoning.perspectives import Perspective
-from app.ai.reasoning.solver.backend import Certainty, Hypothesis, has_role, not_role
-from app.ai.reasoning.solver.queries import RoleSolver
+from app.ai.reasoning.solver.backend import BeliefSolver, Certainty, Hypothesis, has_role, not_role
 from app.ai.reasoning.timeline import find_timeline_conflicts
 from app.ai.seer_evaluation import Reading, read_seers
 from app.engine.roles import ROLE_DEFINITIONS, RoleName, Team
@@ -178,7 +177,7 @@ class BeliefEngine:
         self.review_note = ""
         self._seen:dict[str,int]={}
         self.links: dict[str, list[Link]] = {}
-        self.link_context: tuple[Outlook, RoleSolver, dict[str, float]] | None = None
+        self.link_context: tuple[Outlook, BeliefSolver, dict[str, float]] | None = None
         self._perspective = perspective
         # Traits scale soft evidence only. Nothing here can move a hard verdict.
         self.traits = traits or CognitiveTraits()
@@ -256,7 +255,7 @@ class BeliefEngine:
     def observe(
         self,
         ledger: PublicFactLedger,
-        solver: RoleSolver | None = None,
+        solver: BeliefSolver | None = None,
         observations: ObservationSet | None = None,
         public_certainties: Mapping[str, Certainty] | None = None,
         *,
@@ -587,7 +586,7 @@ class BeliefEngine:
                     )
                 )
 
-    def _derive_solver_facts(self, ledger: PublicFactLedger, solver: RoleSolver) -> None:
+    def _derive_solver_facts(self, ledger: PublicFactLedger, solver: BeliefSolver) -> None:
         """Hard verdicts, recorded outside the soft scale."""
         self._hard = {}
         for player_id in ledger.known_player_ids():
@@ -648,7 +647,7 @@ class BeliefEngine:
         ledger: PublicFactLedger,
         *,
         board: GameState | None = None,
-        solver: RoleSolver | None = None,
+        solver: BeliefSolver | None = None,
     ) -> None:
         """Rebuild every score from the evidence that is still active.
 
