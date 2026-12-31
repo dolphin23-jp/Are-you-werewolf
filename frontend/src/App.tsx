@@ -4,20 +4,19 @@ import { WelcomeScreen } from "./components/screens/WelcomeScreen";
 import { RoleRevealScreen } from "./components/screens/RoleRevealScreen";
 import { MainGameScreen } from "./components/screens/MainGameScreen";
 import { useGameStore } from "./state/gameStore";
+import { GameSound, SoundButton } from "./sound/GameSound";
 
 export default function App() {
   const screen = useGameStore((s) => s.screen);
+  const end = useGameStore((s) => s.view?.phase === "game_over");
   useGameSocket();
   useGamePolling();
 
-  switch (screen) {
-    case "welcome":
-      return <WelcomeScreen />;
-    case "role-reveal":
-      return <RoleRevealScreen />;
-    case "main":
-      return <MainGameScreen />;
-    default:
-      return null;
-  }
+  return <>
+    <GameSound />
+    {(screen !== "main" || end) && <SoundButton floating />}
+    {screen === "welcome" && <WelcomeScreen />}
+    {screen === "role-reveal" && <RoleRevealScreen />}
+    {screen === "main" && <MainGameScreen />}
+  </>;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { playCue } from "../../sound/audio";
 import { getDebugView } from "../../api/client";
 import { ROLE_LABELS, type DebugView, type GameView } from "../../api/types";
 import { Portrait } from "../council/Portrait";
@@ -14,6 +15,12 @@ function Playback({ game }: { game: DebugView }) {
   const [speed, setSpeed] = useState(2400);
   const content = useRef<HTMLDivElement>(null);
   const frame = frames[step];
+  const previous = useRef(step);
+  useEffect(() => {
+    if (previous.current === step) return;
+    previous.current = step;
+    if (auto) playCue(frame.deaths?.length ? "verdict" : frame.speaker ? "speak" : "page");
+  }, [auto, frame, step]);
   const end = step === frames.length - 1;
   const chapters = [...new Set(frames.map(f => f.chapter))];
   const dead = new Set(frames.slice(0, step + 1).flatMap(f => f.deaths ?? []));

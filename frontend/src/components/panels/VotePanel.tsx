@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { castVote } from "../../api/client";
+import { playCue } from "../../sound/audio";
 import { useGameStore } from "../../state/gameStore";
+import { ActionForm, ActionStatus } from "../council/PhaseEffects";
 import { targetAction, useSelectedTarget, type TargetProps } from "../council/targetAction";
 
 export function VotePanel({ selection }: TargetProps = {}) {
@@ -9,43 +11,31 @@ export function VotePanel({ selection }: TargetProps = {}) {
   const refreshView = useGameStore((s) => s.refreshView);
   const setError = useGameStore((s) => s.setError);
   const [submitting, setSubmitting] = useState(false);
-  const [votedTurn, setVotedTurn] = useState<string | null>(null);
-  const turnKey = view ? `${view.day}:${view.vote_round}` : null;
+  const [receipt, setReceipt] = useState<{ turn: string; text: string }>();
+  const turnKey = view ? `${sessionId}:${view.day}:${view.vote_round}` : "";
 
   const action = view ? targetAction(view) : null;
   const [target, setTarget] = useSelectedTarget(action, turnKey, selection);
 
-  useEffect(() => {
-    if (turnKey !== null && votedTurn !== null && turnKey !== votedTurn) {
-      setVotedTurn(null);
-    }
-  }, [turnKey, votedTurn]);
-
   if (!view || !sessionId || (view.phase !== "voting" && view.phase !== "runoff")) return null;
-
-  const isAlive = view.players.find((p) => p.player_id === view.your_player_id)?.alive ?? false;
-  if (!isAlive) {
-    return (
-      <div className="panel vote-panel">
-        <p>あなたは既に脱落しています。AIの投票が進行中です...</p>
-      </div>
-    );
+  if (!view.players.find((p) => p.player_id === view.your_player_id)?.alive) {
+    return <ActionStatus phase={view.phase} text="あなたは既に脱落しています。AIの投票が進行中です..." />;
   }
 
-  if (action?.kind !== "vote" || votedTurn === turnKey) {
-    return (
-      <div className="panel vote-panel">
-        <p>投票しました。他のプレイヤーの投票を待っています...</p>
-      </div>
-    );
+  if (action?.kind !== "vote" || receipt?.turn === turnKey) {
+    return <ActionStatus phase={view.phase} confirmed
+      text={receipt?.turn === turnKey ? receipt.text : "投票しました。"}
+      note="他のプレイヤーの投票を待っています..." />;
   }
 
   const handleVote = async () => {
-    if (!target) return;
+    const candidate = action.candidates.find((p) => p.player_id === target);
+    if (!candidate || submitting) return;
     setSubmitting(true);
     try {
-      await castVote(sessionId, target);
-      setVotedTurn(turnKey);
+      await castVote(sessionId, candidate.player_id);
+      setReceipt({ turn: turnKey, text: candidate.name + "に投票しました" });
+      playCue("vote");
       setTarget("");
       await refreshView();
     } catch (e) {
@@ -55,23 +45,8 @@ export function VotePanel({ selection }: TargetProps = {}) {
     }
   };
 
-  return (
-    <div className="panel vote-panel">
-      <h3>{view.phase === "runoff" ? `決選投票 (${view.vote_round}回目)` : "投票"}</h3>
-      {view.runoff_candidates.length > 0 && (
-        <p className="vote-panel__note">同数だったプレイヤーのみが投票先になります。</p>
-      )}
-      <select aria-label="投票先" value={target} onChange={(e) => setTarget(e.target.value)} disabled={submitting}>
-        <option value="">投票先を選択...</option>
-        {action.candidates.map((p) => (
-          <option key={p.player_id} value={p.player_id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <button className="btn btn--primary" disabled={!target || submitting} onClick={() => void handleVote()}>
-        {submitting ? "投票中…" : "投票する"}
-      </button>
-    </div>
-  );
+  return <ActionForm action={action} target={target} onSelect={setTarget} submitting={submitting}
+    title={view.phase === "runoff" ? `決選投票 ${view.vote_round}回目` : "投票"}
+    note={view.runoff_candidates.length > 0 ? "同数だったプレイヤーのみ" : undefined}
+    onSubmit={() => void handleVote()} />;
 }

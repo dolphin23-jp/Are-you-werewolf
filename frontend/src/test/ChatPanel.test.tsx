@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { controlDiscussion, passDiscussionTurn, sendChat } from "../api/client";
 import { ChatPanel } from "../components/panels/ChatPanel";
@@ -13,6 +13,7 @@ vi.mock("../api/client", () => ({
 
 describe("ChatPanel", () => {
   afterEach(() => {
+    cleanup();
     useGameStore.getState().reset();
     vi.clearAllMocks();
     vi.mocked(passDiscussionTurn).mockResolvedValue(undefined);
@@ -56,7 +57,7 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "AI議論を一時停止" }));
     await waitFor(() => expect(controlDiscussion).toHaveBeenCalledWith("s1", "pause"));
 
-    useGameStore.setState({ view: makeView({ discussion_paused: true }) });
+    act(() => useGameStore.setState({ view: makeView({ discussion_paused: true }) }));
     rerender(<ChatPanel />);
     fireEvent.click(screen.getByRole("button", { name: "次の1発言" }));
     await waitFor(() => expect(controlDiscussion).toHaveBeenCalledWith("s1", "step"));
@@ -172,9 +173,9 @@ describe("ChatPanel", () => {
     const { rerender } = render(<ChatPanel />);
     await waitFor(() => expect(passDiscussionTurn).toHaveBeenCalledTimes(1));
 
-    useGameStore.setState({ view: makeView(waiting) });
+    act(() => useGameStore.setState({ view: makeView(waiting) }));
     rerender(<ChatPanel />);
-    useGameStore.setState({ view: makeView(waiting) });
+    act(() => useGameStore.setState({ view: makeView(waiting) }));
     rerender(<ChatPanel />);
 
     expect(passDiscussionTurn).toHaveBeenCalledTimes(1);
@@ -192,13 +193,13 @@ describe("ChatPanel", () => {
     const { rerender } = render(<ChatPanel />);
     await waitFor(() => expect(passDiscussionTurn).toHaveBeenCalledTimes(1));
 
-    useGameStore.setState({
+    act(() => useGameStore.setState({
       view: makeView({
         awaiting_your_speech: true,
         speech_wait_remaining_seconds: 0,
         speech_wait_token: "1:200",
       }),
-    });
+    }));
     rerender(<ChatPanel />);
 
     await waitFor(() => expect(passDiscussionTurn).toHaveBeenCalledTimes(2));
@@ -311,7 +312,7 @@ describe("ChatPanel", () => {
     await waitFor(() => expect(passDiscussionTurn).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: "パス" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "送信" })).not.toBeDisabled();
-    releasePass();
+    await act(async () => { releasePass(); });
   });
 
   it("keeps a your-message body wrapper on grouped follow-up lines", () => {

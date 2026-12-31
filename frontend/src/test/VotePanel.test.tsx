@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { VotePanel } from "../components/panels/VotePanel";
 import type { GameView } from "../api/types";
@@ -18,6 +18,7 @@ function optionNames(): string[] {
 
 describe("VotePanel", () => {
   afterEach(() => {
+    cleanup();
     useGameStore.getState().reset();
   });
 

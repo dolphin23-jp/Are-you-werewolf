@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ROLE_LABELS, type GameView } from "../../api/types";
+import { speechKind } from "../panels/chatLog";
 import { deathBadge, deathLabel, noteKey, readNote } from "./records";
 import { Portrait } from "./Portrait";
 import { seating, speechLayout } from "./seating";
+import "./speechFx.css";
 
 interface Props {
   view: GameView;
@@ -61,6 +63,13 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks }:
     return [player_id, localMarks?.[key] ?? readNote(key).mark];
   })), [view, localMarks]);
   const latest = useSpeech(view);
+  // A historical line can move through the paced queue, but is not a new arrival.
+  const [initialLines] = useState(() => new Set(view.public_chat.map((m) => m.message_id)));
+  const live = latest && !initialLines.has(latest.message_id);
+  const kind = latest && speechKind(view, latest);
+  const label = kind === "claim"
+    ? (view.co_declarations.some((c) => c.source_message_id === latest?.message_id) ? "CO" : "判定")
+    : kind === "mention" ? "あなたへ" : kind === "reply" ? "返信" : "";
   const speaker = latest
     ? players.findIndex((p) => p.player_id === latest.author_id) : -1;
   const from = seats[speaker];
@@ -74,24 +83,28 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks }:
           {players.map((player, i) => {
             const { player_id: id, name, alive } = player;
             const me = id === view.your_player_id;
+            const justDied = !alive && player.death_day === view.day &&
+              (player.death_cause === "executed" ? view.phase === "vote_result" : view.phase === "dawn");
             const role = view.co_declarations.find((c) => c.player_id === id)?.claimed_role;
             const { x, y } = seats[i];
             const diameter = size * (1 + .065 * y / ry);
-            const typing = view.phase === "discussion" && view.typing_player_ids?.includes(id);
+            const typing = view.phase === "discussion" && !view.discussion_paused && view.typing_player_ids?.includes(id);
             return (
               <button
-                type="button" key={id} className="seat"
+                type="button" key={id} className="seat" data-player-id={id}
                 aria-label={`${name}${me ? "（あなた）" : ""}・${alive ? "生存" : "死亡"}の詳細`}
                 title={[name, deathLabel(player), marks[id]].filter(Boolean).join(" ・ ")}
                 data-toward={x < 0 ? "left" : "right"} data-upper={y < 0} data-axis={Math.abs(x) < rx * .3} data-executed={player.death_cause === "executed"}
-                data-alive={alive} data-me={me} data-speaking={speaker === i}
+                data-alive={alive} data-fallen={justDied || undefined} data-me={me} data-speaking={speaker === i}
+                data-speech={speaker === i ? kind : undefined}
                 style={{ left: x, top: y, width: diameter, height: diameter }} data-small={diameter < 53}
                 onClick={() => onInspect(id)}
               >
+                {live && speaker === i && <span className="seat-signal" key={latest.message_id} aria-hidden="true" />}
                 <Portrait playerId={id} className="seat-face" />
                 <span className="seat-name">{name}</span>
                 {!alive ? <span className="seat-status" aria-label={deathLabel(player)}>{deathBadge(player)}</span>
-                  : typing ? <span className="seat-status typing">•••</span>
+                  : typing ? <span className="seat-status typing" title="入力中" aria-hidden="true"><i /><i /><i /></span>
                   : role ? <span className="seat-status" title={ROLE_LABELS[role] + "CO"}>{ROLE_LABELS[role][0]}CO</span>
                   : null}
                 {marks[id] && <span className="seat-mark" data-mark={marks[id]} aria-label={"自分用の印・" + marks[id]}>
@@ -102,8 +115,12 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks }:
           })}
           {from && latest && (
             <button type="button" key={latest.message_id} className="table-speech"
-              data-format={bubble.format}
-              style={{ left: bubble.x, top: bubble.y, width: bubble.width }}
+              data-format={bubble.format} data-speech={kind} data-live={live}
+              style={{
+                left: bubble.x, top: bubble.y, width: bubble.width,
+                "--from-x": `${5 * from.x / rx}px`,
+                "--from-y": `${5 * from.y / ry}px`,
+              } as CSSProperties}
               onClick={() => onMessage(latest.message_id)}
               aria-label={`${players[speaker].name}の発言をチャットで開く`}>
               <i aria-hidden="true" style={{
@@ -111,7 +128,7 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks }:
                 width: Math.hypot(from.x - bubble.x, from.y - bubble.y) - size * .61,
               }} />
               <span className="speech-body">
-                <strong>{players[speaker].name}</strong>
+                <strong>{players[speaker].name}{label && <small>{label}</small>}</strong>
                 <span>{latest.content}</span>
               </span>
             </button>

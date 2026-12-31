@@ -1,0 +1,288 @@
+/* Arrival, role card and the final verdict share one illuminated frame. */
+.screen.ceremony:is(.screen--welcome, .screen--role-reveal, .screen--game-over) {
+  --crest-sky: #635846;
+  --crest-ink: #f7d598;
+  --crest-glow: #d89e5724;
+  position: relative;
+  isolation: isolate;
+  max-width: none;
+  width: min(440px, 94vw);
+  margin: calc(64px + env(safe-area-inset-top)) auto calc(20px + env(safe-area-inset-bottom));
+  padding: clamp(20px, 4.2dvh, 34px) clamp(18px, 5.2vw, 34px);
+  border: 1px solid #c49f66c9;
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 50% 0%, var(--crest-glow), transparent 67%),
+    linear-gradient(155deg, #141e30f5, #0b101dfa);
+  box-shadow: inset 0 0 0 5px #0a0f19ba, inset 0 0 0 6px #eecc893d, 0 20px 80px #02040cd6;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.screen.ceremony[data-faction="werewolf"] {
+  --crest-sky: #b3454d;
+  --crest-ink: #ffb799;
+  --crest-glow: #af2a444a;
+}
+.screen.ceremony[data-faction="village"] {
+  --crest-sky: #427878;
+  --crest-ink: #bde6dc;
+  --crest-glow: #41878240;
+}
+.screen.ceremony[data-faction="fox"] {
+  --crest-sky: #9659bc;
+  --crest-ink: #e9c7ff;
+  --crest-glow: #743ba15c;
+}
+.screen.ceremony[data-faction="draw"] {
+  --crest-sky: #475f8a;
+  --crest-ink: #c9dcff;
+  --crest-glow: #627baa47;
+}
+
+.screen.ceremony::before { content: none; }
+.ceremony .moon-crest {
+  display: block;
+  width: min(100%, 315px);
+  margin: 0 auto;
+  color: var(--crest-ink);
+  filter: drop-shadow(0 0 16px var(--crest-glow));
+  pointer-events: none;
+}
+.ceremony .crest-light { filter: drop-shadow(0 0 4px currentColor); }
+.ceremony .crest-rays, .ceremony .crest-emblem, .ceremony .crest-orbit {
+  transform-box: view-box;
+  transform-origin: center;
+}
+.ceremony .ceremony-intro h1 {
+  margin: 8px auto 10px;
+  font: 500 clamp(28px, 8.4vw, 41px)/1.1 Georgia, "Times New Roman", serif;
+  color: #f9dc9f;
+  text-shadow: 0 2px 12px #db98543d;
+  letter-spacing: -.025em;
+}
+.ceremony .ceremony-intro .lead, .ceremony .ceremony-ending .lead {
+  color: #dedce2;
+  font-size: clamp(13px, 3.4vw, 15px);
+  margin: 0;
+  line-height: 1.55;
+  text-wrap: balance;
+}
+.ceremony .ceremony-entry { display: grid; min-width: 0; gap: 14px; }
+.ceremony .field > span { font-weight: 500; color: #f9deb0; }
+.ceremony .field input {
+  width: 100%;
+  min-width: 0;
+  border-color: #a995715e;
+  background: #080f1cba;
+}
+.ceremony .field input::placeholder { color: #b1b7c6; }
+.ceremony .field input:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.ceremony .error-text { margin: 0; font-size: 14px; color: #ffacaa; }
+.ceremony .pages-mode__switch button[aria-pressed="true"] {
+  background: linear-gradient(150deg, #5a442f, #2d2630);
+  border-color: #dab379a6;
+  color: #ffe1ad;
+}
+.ceremony > .btn.btn--primary, .ceremony-entry > .btn.btn--primary {
+  position: relative;
+  min-height: 50px;
+  font-size: 17px;
+  letter-spacing: .07em;
+  font-family: var(--mincho);
+}
+.ceremony > .btn.btn--primary::after, .ceremony-entry > .btn.btn--primary::after {
+  content: "";
+  display: inline-block;
+  width: .43em;
+  height: .43em;
+  border-block-start: 2px solid;
+  border-inline-end: 2px solid;
+  transform: translateY(-1px) rotate(45deg);
+  margin-left: .7em;
+}
+
+.screen.ceremony.screen--role-reveal h2 {
+  font-size: 18px;
+  color: #ecd7b1;
+  letter-spacing: .16em;
+}
+.screen.ceremony .role-card {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(17px, 3dvh, 28px) 14px;
+  border: 1px solid var(--brass);
+  box-shadow: inset 0 0 0 3px #111622, inset 0 0 0 4px #f2c47b35;
+  border-radius: 11px;
+  background: radial-gradient(ellipse at 50% 29%, var(--crest-glow), transparent 70%), #080e19ba;
+}
+.ceremony .role-card__name {
+  color: #ffe6b5;
+  font: 600 clamp(32px, 8.6vw, 40px)/1.3 var(--mincho);
+  letter-spacing: .14em;
+  padding-left: .14em;
+  margin: 8px 0;
+}
+.ceremony .role-card__team {
+  color: var(--crest-ink);
+  margin: 0 auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  letter-spacing: .08em;
+}
+.ceremony .role-card__team::before, .ceremony .role-card__team::after {
+  content: "";
+  height: 1px;
+  width: 40px;
+  background: currentColor;
+  opacity: .55;
+}
+.screen.ceremony .role-card__description {
+  text-wrap: balance;
+  max-width: 18em;
+  font-size: 15px;
+  color: #f0ede5;
+  margin: 14px auto 0;
+}
+.ceremony .role-card__allies {
+  font-size: 14px;
+  color: var(--text-dim);
+  margin: 14px 8px 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.ceremony .role-card__allies strong { color: var(--text); }
+
+.ceremony .ceremony-ending .moon-crest { width: min(100%, 245px); }
+.ceremony .ceremony-ending h1 {
+  margin: 8px 0;
+  font-size: clamp(25px, 7.4vw, 33px);
+  color: var(--crest-ink);
+  text-shadow: 0 0 20px var(--crest-glow);
+}
+.ceremony .role-reveal-list { margin: 0; padding: 5px 12px; font-size: 14px; }
+.ceremony .role-reveal-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  padding: 7px 0;
+}
+.ceremony .role-reveal-list li + li { border-top: 1px solid var(--border); }
+.ceremony .role-reveal-list span { color: var(--gold); }
+.ceremony .role-reveal-list small { grid-column: 1 / -1; color: var(--text-dim); }
+
+@media (min-width: 816px) {
+  .screen.ceremony.screen--welcome {
+    width: min(854px, 92vw);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    gap: 0;
+    min-height: 402px;
+    padding: 38px;
+    background:
+      radial-gradient(ellipse at 22% 35%, #b8763926, transparent 46%),
+      linear-gradient(115deg, #101927ed 0 48%, #101827f5 61%, #090f1cfa);
+  }
+  .ceremony .ceremony-intro { padding-right: 28px; }
+  .ceremony .ceremony-intro .moon-crest { width: min(100%, 348px); }
+  .ceremony .ceremony-intro h1 { font-size: clamp(36px, 4vw, 42px); margin: 14px auto; }
+  .ceremony .ceremony-entry {
+    padding: 10px 0 10px 34px;
+    border-left: 1px solid var(--brass);
+    gap: 18px;
+  }
+}
+
+@media (max-height: 740px) {
+  .screen.ceremony:is(.screen--welcome, .screen--role-reveal, .screen--game-over) {
+    gap: 10px;
+    padding-block: 20px;
+  }
+  .ceremony .ceremony-entry { gap: 10px; }
+  .ceremony .ceremony-ending .moon-crest { width: 166px; }
+  .ceremony .ceremony-intro .moon-crest, .ceremony .role-card .moon-crest { width: 205px; }
+  .ceremony .ceremony-intro h1 { margin: 3px 0 6px; }
+  .ceremony .pages-mode { gap: 6px; }
+}
+@media (max-height: 650px) and (max-width: 815px) {
+  .ceremony .ceremony-intro .moon-crest { width: 144px; }
+  .ceremony .ceremony-ending .moon-crest, .ceremony .role-card .moon-crest { width: 158px; }
+}
+@media (max-height: 620px) {
+  .ceremony .ceremony-ending h1 { margin-block: 4px; }
+  .ceremony .pages-review { padding-block: 7px; }
+  .screen.ceremony.screen--game-over .btn { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  .ceremony .field input { padding-inline: 7px; }
+  .ceremony .btn { padding-inline: 9px; }
+  .ceremony .ceremony-entry { gap: 9px; }
+}
+
+@keyframes seal-turn {
+  from { transform: perspective(750px) rotateY(-74deg) scale(.92); opacity: .3; }
+  to { transform: perspective(750px) rotateY(0) scale(1); opacity: 1; }
+}
+@keyframes seal-gleam {
+  from { transform: translateX(-130%) skewX(-20deg); }
+  to { transform: translateX(130%) skewX(-20deg); }
+}
+@keyframes crest-twinkle {
+  from { opacity: .18; }
+  to { opacity: 1; }
+}
+@keyframes crest-dawn {
+  from { transform: translateY(16px); opacity: .2; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes crest-bloom {
+  from { transform: rotate(-25deg) scale(.7); opacity: .2; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes crest-hunt {
+  from { transform: scale(1.2); opacity: .2; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes crest-balance {
+  from { transform: rotate(-12deg); }
+  55% { transform: rotate(5deg); }
+  to { transform: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ceremony .role-card {
+    animation: seal-turn .58s cubic-bezier(.18,.75,.3,1);
+  }
+  html:not([data-motion="reduced"]) .ceremony .role-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 28%, #ffe7a626 50%, transparent 72%);
+    pointer-events: none;
+    animation: seal-gleam .85s .2s both;
+  }
+  html:not([data-motion="reduced"]) .ceremony .crest-stars {
+    animation: crest-twinkle 1.1s ease-in-out 3 alternate;
+  }
+  html:not([data-motion="reduced"]) .ceremony .crest-rays {
+    animation: crest-bloom 1s ease-out;
+  }
+  html:not([data-motion="reduced"]) .ceremony[data-faction="village"] .ceremony-ending .crest-emblem {
+    animation: crest-dawn 1s ease-out;
+  }
+  html:not([data-motion="reduced"]) .ceremony[data-faction="werewolf"] .ceremony-ending .crest-emblem {
+    animation: crest-hunt .55s ease-out;
+  }
+  html:not([data-motion="reduced"]) .ceremony[data-faction="fox"] .ceremony-ending .crest-emblem {
+    animation: crest-bloom .8s ease-out;
+  }
+  html:not([data-motion="reduced"]) .ceremony[data-faction="draw"] .ceremony-ending .crest-emblem {
+    animation: crest-balance 1s ease-in-out;
+  }
+}

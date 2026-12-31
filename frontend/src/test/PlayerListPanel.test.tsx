@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { PlayerListPanel } from "../components/panels/PlayerListPanel";
 import { useGameStore } from "../state/gameStore";
@@ -6,6 +6,7 @@ import { makeView } from "./fixtures/gameView";
 
 describe("PlayerListPanel", () => {
   afterEach(() => {
+    cleanup();
     useGameStore.getState().reset();
   });
 
@@ -43,13 +44,13 @@ describe("PlayerListPanel", () => {
     const { rerender } = render(<PlayerListPanel />);
     expect(screen.getByText("相方確認待ち")).toBeInTheDocument();
 
-    useGameStore.setState({
+    act(() => useGameStore.setState({
       view: makeView({
         freemason_partner_claims: [
           { claimant_id: "p1", partner_id: "p2", day: 1, confirmed: true },
         ],
       }),
-    });
+    }));
     rerender(<PlayerListPanel />);
     expect(screen.getAllByText("共有相方確認済み")).toHaveLength(2);
   });

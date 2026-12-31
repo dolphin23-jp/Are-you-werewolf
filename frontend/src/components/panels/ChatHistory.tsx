@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import type { ChatChannel, ChatMessage, GameView } from "../../api/types";
+import { playCue } from "../../sound/audio";
 import { Portrait } from "../council/Portrait";
 import { Sheet } from "../council/Sheet";
 import { deathDay } from "../council/publicDay";
@@ -30,6 +31,7 @@ interface HistoryProps {
   messages: ChatMessage[];
   channelMessages: ChatMessage[];
   highlightedId: string | null;
+  arrival?: { id: string; kind: string };
   bookmarks: ReturnType<typeof useBookmarks>;
   comparison: string[];
   canWrite: boolean;
@@ -55,7 +57,7 @@ function Morning({ view, day }: { view: GameView; day: number }) {
 
 export function ChatHistory({
   view, playerNames, tab, today, days, selectedDay, filtered, messages, channelMessages,
-  highlightedId, bookmarks, comparison, canWrite, onCompare, onReference, onAuthor, onReply,
+  highlightedId, arrival, bookmarks, comparison, canWrite, onCompare, onReference, onAuthor, onReply,
 }: HistoryProps) {
   const publicEvents = tab === "public" && !filtered;
   const notice = tab === "public" && view.mock_notice;
@@ -84,7 +86,7 @@ export function ChatHistory({
           const comparing = comparison.includes(id);
           const past = m.day < today;
           return (
-            <div key={id} id={`chat-${id}`}
+            <div key={id} id={`chat-${id}`} data-arrival={arrival?.id === id ? arrival.kind : undefined}
               className={[
                 "chat-message",
                 m.author_id === view.your_player_id ? "chat-message--you" : "",
@@ -126,7 +128,10 @@ export function ChatHistory({
                 {notice && notice.message_id === id &&
                   <small className="claim-feedback" role="status">手帳に反映&#x3000;{notice.text}</small>}
                 <div className="chat-message__actions">
-                  <button type="button" aria-pressed={saved} onClick={() => bookmarks.toggle(m)}
+                  <button type="button" aria-pressed={saved} onClick={() => {
+                    bookmarks.toggle(m);
+                    if (!saved) playCue("bookmark");
+                  }}
                     aria-label={`${id}をお気に入り${saved ? "から外す" : "に追加"}`} title="お気に入り">
                     {saved ? "★" : "☆"}
                   </button>

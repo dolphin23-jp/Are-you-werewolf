@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { createGame, startGame } from "../../api/client";
 import { useGameStore } from "../../state/gameStore";
+import { MoonCrest } from "./MoonCrest";
 import "./pagesMode.css";
+import "./ceremony.css";
 
 export function WelcomeScreen() {
   const pages = import.meta.env.MODE === "pages";
@@ -41,60 +43,69 @@ export function WelcomeScreen() {
   };
 
   return (
-    <div className={pages ? "screen screen--welcome pages-welcome" : "screen screen--welcome"}>
-      <h1>Are you werewolf?</h1>
-      <p className="lead">AI 16人と挑む、本格チャット人狼。</p>
-      {pages && (
-        <section className="pages-mode">
-          <div className="pages-mode__switch" role="group" aria-label="対戦モード">
-            {(["standard", "history"] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={mode === option}
-                disabled={loading}
-                onClick={() => { setMode(option); setLocalError(null); }}
-              >
-                {option === "standard" ? "通常対戦" : "検証モック"}
-              </button>
-            ))}
-          </div>
-          <p>{mode === "history"
-            ? "実戦の会話傾向をもとに、AIがそれぞれの口調で議論します。対戦後に投票や夜の行動の理由を確認できます。"
-            : "ルールに沿って行動する16人のAIと対戦します。"}</p>
-          {mode === "history" && (
-            <label className="field">
-              <span>シード値（任意）</span>
-              <input
-                inputMode="numeric"
-                placeholder="空欄はランダム、同じ値で同じ配役"
-                value={seed}
-                disabled={loading}
-                onChange={(event) => { setSeed(event.target.value); setLocalError(null); }}
-              />
-            </label>
-          )}
-        </section>
-      )}
-      <label className="field">
-        <span>あなたの名前</span>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={16}
-          placeholder="あなたの名前"
-        />
-      </label>
-      {localError && <p role="alert" className="error-text">{localError}</p>}
-      <button className="btn btn--primary" disabled={loading} onClick={() => void handleStart()}>
-        {loading ? (pages ? "ゲームを読み込み中…" : "準備中...") : "ゲームを始める"}
-      </button>
-      {pages && (
-        <p className="pages-mode__notice">
-          どちらも無料で、外部APIや生成AIは使いません。<br />
-          ページを閉じると対戦は終了します。
-        </p>
-      )}
+    <div className={"screen screen--welcome ceremony" + (pages ? " pages-welcome" : "")}>
+      <div className="ceremony-intro">
+        <MoonCrest emblem="werewolf" />
+        <h1>Are you werewolf?</h1>
+        <p className="lead">AI 16人と挑む、本格チャット人狼。</p>
+      </div>
+      <form className="ceremony-entry" onSubmit={(e) => {
+        e.preventDefault();
+        if (!loading) void handleStart();
+      }}>
+        {pages && (
+          <section className="pages-mode">
+            <div className="pages-mode__switch" role="group" aria-label="対戦モード">
+              {(["standard", "history"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={mode === option}
+                  disabled={loading}
+                  onClick={() => { setMode(option); setLocalError(null); }}
+                >
+                  {option === "standard" ? "通常対戦" : "検証モック"}
+                </button>
+              ))}
+            </div>
+            <p>{mode === "history"
+              ? "実戦の会話傾向をもとに、AIがそれぞれの口調で議論します。対戦後に投票や夜の行動の理由を確認できます。"
+              : "ルールに沿って行動する16人のAIと対戦します。"}</p>
+            {mode === "history" && (
+              <label className="field">
+                <span>シード値（任意）</span>
+                <input
+                  inputMode="numeric"
+                  placeholder="同じ値で同じ配役、空欄は抽選"
+                  value={seed}
+                  disabled={loading}
+                  onChange={(event) => { setSeed(event.target.value); setLocalError(null); }}
+                />
+              </label>
+            )}
+          </section>
+        )}
+        <label className="field">
+          <span>あなたの名前</span>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={16}
+            disabled={loading}
+            placeholder="あなたの名前"
+          />
+        </label>
+        {localError && <p role="alert" className="error-text">{localError}</p>}
+        <button className="btn btn--primary" type="submit" disabled={loading}>
+          {loading ? (pages ? "ゲームを読み込み中…" : "準備中...") : "ゲームを始める"}
+        </button>
+        {pages && (
+          <p className="pages-mode__notice">
+            外部API・生成AIを使わず、無料で遊べます。<br />
+            ページを閉じると対戦は終了します。
+          </p>
+        )}
+      </form>
     </div>
   );
 }

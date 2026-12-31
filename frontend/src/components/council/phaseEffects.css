@@ -1,0 +1,337 @@
+/* The lit area follows the hall, never the open notebook. */
+.council {
+  --sky: #ffd795;
+  --light: #ffd8952e;
+  --edge: #d28a3928;
+}
+.council[data-phase="night"] {
+  --sky: #c5e5ff;
+  --light: #7abaff52;
+  --edge: #517cdf40;
+}
+.council[data-phase="dawn"] {
+  --sky: #ffedb8;
+  --light: #ffdd8880;
+  --edge: #ffa84b4f;
+}
+.council:is([data-phase="voting"], [data-phase="runoff"], [data-phase="vote_result"]) {
+  --sky: #ffc78e;
+  --light: #fb73482b;
+  --edge: #e04e3052;
+}
+.phase-fx {
+  position: absolute;
+  grid-column: header-start / header-end;
+  inset: 0;
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+}
+.phase-fx > div { position: absolute; inset: 0; }
+.phase-fx__light {
+  background: radial-gradient(ellipse 54% 58% at 50% 12%, var(--light), transparent);
+}
+[data-phase="night"] .phase-fx__light {
+  background: radial-gradient(ellipse 54% 58% at 50% 20%, var(--light), transparent),
+    linear-gradient(0deg, #040a2291, #0d18602e 80%, #020b2c82);
+}
+:is([data-phase="voting"], [data-phase="runoff"], [data-phase="vote_result"]) .phase-fx__light {
+  background: radial-gradient(ellipse at center, transparent 44%, #6210115c 85%, #170609a6);
+}
+.phase-fx__rays {
+  transform-origin: 50% 0;
+  opacity: .28;
+  mask-image: linear-gradient(transparent, #000 18%, transparent 71%);
+  background: conic-gradient(from 148deg at 50% -9%,
+    transparent, var(--light) 8deg, transparent 15deg 20deg,
+    var(--light) 22deg, transparent 27deg, var(--light) 32deg,
+    transparent 35deg 48deg, var(--light) 53deg, transparent 60deg,
+    var(--light) 70deg, transparent 76deg 359deg);
+}
+[data-phase="night"] .phase-fx__rays { opacity: .53; }
+[data-phase="dawn"] .phase-fx__rays { opacity: .94; }
+.phase-fx i {
+  position: absolute;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  color: var(--sky);
+  background: currentColor;
+  box-shadow: 0 0 5px currentColor, 0 0 10px currentColor;
+  opacity: .4;
+}
+.phase-fx__arrival {
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 40%, var(--light) 78%, transparent 86%);
+}
+.phase-fx ~ .table-stage .table-wood::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 42px 5px var(--edge), inset 0 7px 42px var(--edge);
+}
+.council[data-phase="night"] .phase-fx ~ .table-stage .table-wood::before {
+  background: linear-gradient(192deg, #82a3f130, #0d153948 65%, #0e10264f);
+}
+.council[data-phase="dawn"] .phase-fx ~ .table-stage .table-wood::before {
+  background: linear-gradient(160deg, #ffdf705e, transparent 62%);
+}
+
+/* A portrait and the named commit button are the preview. The native picker
+   keeps keyboard and mobile selection intact, including changing one's mind. */
+.table-action:has(.ritual-form, .ritual-status, .ritual-crest) {
+  border-color: var(--sky);
+  background: radial-gradient(ellipse 92% 84% at 50% 0, var(--edge), transparent 80%),
+    linear-gradient(155deg, #172030fa, #090e18f5);
+  box-shadow: inset 0 0 0 3px #080c17, inset 0 0 0 4px #dbc88838, 0 6px 28px #120702b3;
+}
+.table-action :is(.ritual-form, .ritual-status, .phase-announcement) {
+  padding: clamp(12px, 2.2dvh, 21px) clamp(12px, 2vw, 22px);
+}
+.ritual-seal {
+  color: var(--sky);
+  width: clamp(33px, 5.2dvh, 48px);
+  flex: none;
+  filter: drop-shadow(0 0 6px var(--light));
+  display: block;
+}
+.ritual-crest, .table-action .ritual-form h3 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  color: var(--text);
+}
+.ritual-crest::before, .ritual-crest::after {
+  content: "";
+  width: min(24%, 64px);
+  height: 1px;
+  background: linear-gradient(to right, transparent, var(--sky));
+}
+.ritual-crest::after { transform: rotate(180deg); }
+.phase-announcement .ritual-crest { margin-bottom: 7px; }
+.phase-announcement :is(p, .tally-link) { text-wrap: balance; }
+.ritual-status > .ritual-seal { margin: 0 auto; color: #b8eccd; }
+.ritual-status p { font-family: var(--mincho); }
+.ritual-status small { color: var(--text-dim); }
+.table-action .ritual-form, .ritual-status { display: grid; gap: 9px; grid-template-columns: minmax(0, 1fr); }
+.ritual-form[data-action="divine"], .seat[data-aim="divine"] { --sky: #cdd6ff; }
+.ritual-form[data-action="guard"], .seat[data-aim="guard"] { --sky: #a0e6db; }
+.ritual-form[data-action="attack"], .seat[data-aim="attack"] { --sky: #ffb2a0; }
+.table-stage .seat[data-aim] {
+  background: var(--sky);
+  box-shadow: 0 0 0 1px var(--sky), 0 0 14px 3px var(--sky);
+}
+.table-stage .seat[data-aim]::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid var(--sky);
+  mask-image: repeating-conic-gradient(transparent 0deg 23deg, #000 23deg 68deg, transparent 68deg 90deg);
+}
+.table-stage .seat[data-aim] .seat-name {
+  color: #251727;
+  background: var(--sky);
+  border-color: #fff6dc;
+}
+.table-action .ritual-form h3 { font-size: clamp(16px, 2.4dvh, 20px); }
+.table-action .ritual-form .vote-panel__note { font-size: 13px; line-height: 1.45; }
+.ritual-choice { position: relative; min-width: 0; }
+.ritual-choice .portrait {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  translate: 0 -50%;
+  pointer-events: none;
+  width: 29px;
+  box-shadow: 0 0 0 1px var(--sky), 0 0 9px var(--edge);
+}
+.ritual-choice::after {
+  content: "";
+  position: absolute;
+  top: 45%;
+  right: 15px;
+  width: 6px;
+  height: 6px;
+  pointer-events: none;
+  border: solid var(--sky);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-50%) rotate(45deg);
+}
+.ritual-form .ritual-choice select {
+  appearance: none;
+  color: #f7ebd7;
+  background: #080f1ad4;
+  cursor: pointer;
+  width: 100%;
+  min-height: 45px;
+  padding: 6px 28px 6px 12px;
+  text-overflow: ellipsis;
+}
+.ritual-form .ritual-choice .portrait + select {
+  border-color: var(--sky);
+  padding-left: 47px;
+  font-weight: 600;
+}
+.ritual-form .btn.ritual-submit {
+  min-height: 44px;
+  overflow: hidden;
+  position: relative;
+  padding-inline: 7px;
+  font-size: 16px;
+}
+.ritual-submit span { display: block; }
+.ritual-form .btn.ritual-skip {
+  background: transparent;
+  color: var(--text-dim);
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-size: 14px;
+  min-height: 37px;
+  padding: 3px;
+}
+.ritual-form .ritual-skip:hover { color: var(--text); }
+.ritual-form .ritual-submit:not(:disabled)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 25%;
+  left: -33%;
+  transform: skew(-20deg);
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, #fff9da8c, transparent);
+}
+.ritual-form .btn:not(:disabled):active {
+  box-shadow: inset 0 3px 7px #210f0961;
+}
+@media (max-width: 450px), (max-height: 650px) {
+  .table-action :is(.ritual-form, .ritual-status, .phase-announcement) { padding: 11px; gap: 6px; }
+  .table-action .ritual-form h3 { font-size: 15px; gap: 6px; }
+  .table-action .ritual-form .vote-panel__note { font-size: 12px; }
+  .ritual-form .btn.ritual-submit { font-size: 14px; }
+  .ritual-seal { width: 32px; }
+  .phase-fx i:nth-of-type(even) { display: none; }
+}
+@media (max-height: 650px) {
+  .table-action .ritual-form { gap: 4px; }
+  .table-action .ritual-form .ritual-skip { min-height: 29px; }
+  .ritual-seal { width: 26px; }
+  .phase-announcement .ritual-crest { display: none; }
+  .ritual-choice select, .ritual-form .btn.ritual-submit { min-height: 39px; }
+}
+@media (max-width: 355px) {
+  .table-action .ritual-form h3 { font-size: 14px; gap: 4px; }
+  .table-action .ritual-form .ritual-seal { width: 25px; }
+  .table-action .ritual-form .ritual-choice select { font-size: 14px; padding-inline: 7px 19px; }
+  .table-action .ritual-form .ritual-choice .portrait + select { padding-left: 44px; }
+  .ritual-choice::after { right: 8px; }
+  .table-action .ritual-form .vote-panel__note { margin-inline: -3px; letter-spacing: -.04em; font-size: 11.5px; }
+}
+@media (orientation: landscape) and (min-width: 530px) and (max-height: 520px) {
+  .table-action .ritual-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 8px;
+  }
+  .table-action .ritual-form :is(h3, p, .ritual-skip) { grid-column: 1 / -1; }
+  .ritual-form .ritual-submit { max-width: 133px; }
+  .ritual-form .ritual-choice select { font-size: 14px; padding-inline: 7px 17px; }
+  .ritual-choice::after { right: 8px; }
+  .ritual-form .ritual-choice .portrait + select { padding-left: 38px; }
+  .ritual-choice .portrait { width: 24px; }
+  .ritual-status .ritual-crest { display: none; }
+}
+@media (orientation: landscape) and (min-width: 530px) and (max-width: 669px) and (max-height: 520px) {
+  .table-action .panel.ritual-form { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .table-action .ritual-form .ritual-submit { max-width: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .phase-fx i { animation-name: hall-mote; animation-iteration-count: infinite; }
+  html:not([data-motion="reduced"]) .phase-fx__arrival { animation: hall-light 1.2s ease-out; }
+  html:not([data-motion="reduced"]) .phase-fx__rays { animation: hall-rays 13s ease-in-out infinite alternate; }
+  html:not([data-motion="reduced"]) .ritual-seal { animation: seal-arrive .45s cubic-bezier(.22,.8,.26,1); }
+  html:not([data-motion="reduced"]) .ritual-check { animation: seal-draw .4s ease-out; }
+  html:not([data-motion="reduced"]) .ritual-choice .portrait { animation: seal-arrive .33s ease-out; }
+  html:not([data-motion="reduced"]) .table-stage .seat[data-aim]::before {
+    animation: aim-lock .37s ease-out;
+  }
+  html:not([data-motion="reduced"]) .ritual-form .ritual-submit:not(:disabled)::after {
+    animation: seal-sweep .64s ease-out;
+  }
+  html:not([data-motion="reduced"]) .ritual-form .ritual-submit:not(:disabled) span {
+    animation: seal-label .23s ease-out;
+  }
+}
+@keyframes hall-mote {
+  from { opacity: 0; transform: translateY(3vh); }
+  24%, 68% { opacity: .83; }
+  to { opacity: 0; transform: translate(var(--drift), -17vh); }
+}
+@keyframes hall-rays {
+  from { transform: rotate(-6deg); }
+  to { transform: rotate(8deg); }
+}
+@keyframes hall-light {
+  0% { opacity: 0; transform: scale(.53); }
+  33% { opacity: .8; }
+  100% { opacity: 0; transform: scale(1.2); }
+}
+@keyframes seal-arrive {
+  from { opacity: .45; scale: .75; rotate: -12deg; }
+}
+@keyframes seal-draw {
+  from { stroke-dasharray: 0 40; }
+  to { stroke-dasharray: 40 0; }
+}
+@keyframes seal-sweep {
+  to { transform: translateX(575%) skew(-20deg); }
+}
+@keyframes seal-label {
+  from { transform: translateY(4px); opacity: .6; }
+}
+@keyframes aim-lock {
+  from { opacity: .2; scale: 1.26; rotate: -40deg; }
+}
+
+/* Only the deaths announced in this phase get a ring. */
+.table-stage .seat[data-fallen] {
+  border-color: white;
+  box-shadow: 0 0 0 2px #f8f3e9, 0 0 14px 3px #fff8dc94;
+}
+.table-stage .seat[data-fallen] .seat-status { color: #191819; background: #fff5dd; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .seat[data-fallen]::before {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border: 1px solid white;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+    animation: parting 1.6s ease-out;
+  }
+  html:not([data-motion="reduced"]) [data-phase="dawn"] .phase-fx__arrival {
+    background: linear-gradient(180deg, #142857c2, #060e2cba);
+    animation: daybreak 1.35s ease-out;
+  }
+  html:not([data-motion="reduced"]) .chat-dock__alert[role=status] {
+    animation: your-turn 1.5s ease-out;
+  }
+}
+@keyframes parting {
+  0% { opacity: .9; transform: scale(.8); }
+  100% { opacity: 0; transform: scale(1.8); }
+}
+@keyframes daybreak {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes your-turn {
+  20% { background: #ffdf9c; color: #311e09; box-shadow: 0 0 12px #ffda9a82; }
+}

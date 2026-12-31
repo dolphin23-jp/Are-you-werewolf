@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { controlDiscussion, passDiscussionTurn, sendChat } from "../../api/client";
 import type { ChatChannel, ChatMessage, GameView } from "../../api/types";
+import { playCue } from "../../sound/audio";
 import { useGameStore } from "../../state/gameStore";
 import { TypingIndicator } from "../common/TypingIndicator";
 import { ChatHistory, ChatComparison } from "./ChatHistory";
 import { displayDay } from "../council/publicDay";
-import { dayLabel, normalizeSearch, useBookmarks } from "./chatLog";
+import { dayLabel, normalizeSearch, speechKind, useBookmarks } from "./chatLog";
 import "./chatDock.css";
 
 interface ChatPanelProps {
@@ -18,6 +19,42 @@ interface ChatPanelProps {
 const CHANNEL_NAMES = { public: "全体", wolf: "人狼", freemason: "共有者" };
 const EMPTY_DRAFT = { text: "", replies: [] as ChatMessage[] };
 const messageDay = (m: ChatMessage) => m.phase ? displayDay({ day: m.day, phase: m.phase }) : m.day;
+
+// Watch the two unfiltered, append-only transcripts. A poll can repeat or
+// briefly regress to an older snapshot. Switching channels, filtering, or
+// opening the dock must never turn those lines into notification sounds.
+function useLiveArrival(view: GameView, tab: ChatChannel, expanded: boolean, reviewing: boolean) {
+  const prior = useRef({ public: view.public_chat, private: view.private_chat });
+  const [arrival, setArrival] = useState<{ id: string; kind: ReturnType<typeof speechKind> }>();
+
+  useLayoutEffect(() => setArrival(undefined), [tab, expanded, reviewing]);
+
+  useLayoutEffect(() => {
+    const active = tab === "public" ? "public" : "private";
+    const raw = tab === "public" ? view.public_chat : view.private_chat;
+    const previous = prior.current[active];
+    if (view.public_chat.length > prior.current.public.length) prior.current.public = view.public_chat;
+    if (view.private_chat.length > prior.current.private.length) prior.current.private = view.private_chat;
+    if (reviewing || raw.length <= previous.length) return;
+    if (previous.length && raw[previous.length - 1]?.message_id !== previous.at(-1)?.message_id) return;
+    const latest = raw.at(-1);
+    if (!latest || latest.channel !== tab || messageDay(latest) !== displayDay(view)) return;
+    if (tab === "public" && view.phase !== "discussion") return;
+
+    // One cue for the latest line in a batch. A successful submit already
+    // acknowledges our own line, even before its echo arrives in a poll.
+    const kind = speechKind(view, latest);
+    setArrival({ id: latest.message_id, kind });
+    if (latest.author_id !== view.your_player_id) playCue(kind === "reply" ? "speak" : kind);
+  }, [view, tab, reviewing]);
+
+  useEffect(() => {
+    if (!arrival) return;
+    const timer = window.setTimeout(() => setArrival(undefined), 950);
+    return () => window.clearTimeout(timer);
+  }, [arrival]);
+  return arrival;
+}
 
 export function ChatPanel(props: ChatPanelProps) {
   const view = useGameStore((s) => s.view);
@@ -53,6 +90,7 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
   const pastDay = selectedDay !== "all" && selectedDay < today;
   const filtered = Boolean(query || speaker || onlySaved);
   const reviewing = expanded && (pastDay || filtered);
+  const arrival = useLiveArrival(view, tab, expanded, reviewing);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [focusComposer, setFocusComposer] = useState(false);
   // A jump from a private conversation to a public speech bubble must never
@@ -63,6 +101,12 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
     setDrafts((all) => ({ ...all, [tab]: { ...(all[tab] ?? EMPTY_DRAFT), ...changes } }));
   };
   const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<{ channel: ChatChannel }>();
+  useEffect(() => {
+    if (!sent) return;
+    const timer = window.setTimeout(() => setSent(undefined), 1200);
+    return () => window.clearTimeout(timer);
+  }, [sent]);
   const [passing, setPassing] = useState(false);
   const [controlling, setControlling] = useState(false);
   const [jump, setJump] = useState<{ id: string }>();
@@ -257,7 +301,7 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
     if (!content || !canSend || sending || replyingTo.some((m) => m.channel !== tab)) return;
     setSending(true);
     try {
-      await sendChat(
+      const result = await sendChat(
         sessionId,
         content,
         tab,
@@ -265,7 +309,11 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
         replyingTo[0]?.content.slice(0, 160),
         replyingTo.slice(1).map((message) => message.message_id),
       );
+      if (useGameStore.getState().sessionId !== sessionId) return;
+      if (result?.ok === false) throw new Error("発言に失敗しました");
       updateDraft(EMPTY_DRAFT);
+      setSent({ channel: tab });
+      playCue("own");
       await refreshView();
     } catch (e) {
       setError(e instanceof Error ? e.message : "発言に失敗しました");
@@ -345,6 +393,11 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
     : [];
   const channel = CHANNEL_NAMES[tab];
   const privateChat = tab !== "public";
+  // Typing IDs are scoped to the viewer, not the open conversation.
+  const typing = !reviewing && !view.discussion_paused
+    ? (view.typing_player_ids ?? []).filter((id) => id !== view.your_player_id &&
+      (privateChat ? view.allies.includes(id) : view.phase === "discussion")) : [];
+  const typingLabel = typing.map((id) => playerNames[id] ?? id).join("、") + "が書き込み中…";
 
   const expandedLog = expanded && (
     <>
@@ -367,6 +420,7 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
               </button>
             );
           })}
+          {typing.length > 0 && <TypingIndicator label={typingLabel} />}
           {onExpand && (
             <button type="button" className="chat-dock__collapse" aria-label="チャットを閉じる" aria-expanded onClick={() => onExpand(false)}>
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -428,7 +482,7 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
           view={view} playerNames={playerNames} today={today} days={availableDays}
           selectedDay={selectedDay} filtered={filtered} tab={tab}
           messages={messages} channelMessages={channelMessages}
-          canWrite={canWrite} highlightedId={highlightedId} bookmarks={bookmarks}
+          canWrite={canWrite} highlightedId={highlightedId} bookmarks={bookmarks} arrival={arrival}
           comparison={comparison} onCompare={toggleCompare} onReply={selectReply}
           onReference={jumpToMessage}
           onAuthor={(id) => {
@@ -547,15 +601,13 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
             })}
           </div>
         )}
-        {(view.typing_player_ids ?? []).length > 0 && (
-          <TypingIndicator label={`${(view.typing_player_ids ?? []).map((id) => playerNames[id] ?? id).join("、")}が書き込み中…`} />
-        )}
       </div>
     </>
   );
 
   return (
-    <div className={`panel chat-panel chat-dock ${expanded ? "chat-dock--open" : "chat-dock--compact"}`} data-channel={tab}>
+    <div className={`panel chat-panel chat-dock ${expanded ? "chat-dock--open" : "chat-dock--compact"}`} data-channel={tab}
+      data-typing={typing.length > 0}>
       {!expanded && (
         <button
           className="chat-dock__bar"
@@ -567,14 +619,14 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
             onExpand?.(true);
           }}
         >
-          <span className="chat-dock__channel">
+          <span className="chat-dock__channel" title={typing.length ? typingLabel : undefined}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
               {privateChat ? <path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3" />
                 : <path d="M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6" />}
             </svg>
             {privateChat ? `${channel}ログ` : "発言ログ"}
           </span>
-          <span id="chat-preview" className="chat-dock__preview">
+          <span key={latest?.message_id} id="chat-preview" className="chat-dock__preview" data-arrival={arrival?.kind}>
             {notice && latest?.message_id === notice.message_id
               ? <b role="status">手帳に反映&#x3000;{notice.text}</b>
               : latest ? <>{latest.day < today && `${dayLabel(latest.day)} `}<b>{playerNames[latest.author_id] ?? latest.author_id}</b> {latest.content}</> : "まだ発言はありません"}
@@ -608,7 +660,10 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
               value={draft}
               rows={expanded ? 2 : 1}
               aria-label={`${channel}チャットへの発言`}
-              onChange={(e) => updateDraft({ text: e.target.value })}
+              onChange={(e) => {
+                setSent(undefined);
+                updateDraft({ text: e.target.value });
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
@@ -620,8 +675,11 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
               placeholder={!canSend ? "現在は発言できません" : privateChat ? `${channel}だけに発言…`
                 : today > 1 ? `${dayLabel(today)}の全体に発言…` : "発言を入力..."}
             />
-            <button className="btn" disabled={!canSend || sending || !draft.trim()} onClick={() => void handleSend()}>
-              {multipleChannels ? `${channel}に送信` : "送信"}
+            <button className="btn" disabled={!canSend || sending || !draft.trim()} onClick={() => void handleSend()}
+              data-sent={sent?.channel === tab && !draft}>
+              <span>{multipleChannels ? `${channel}に送信` : "送信"}</span>
+              {sent?.channel === tab && !draft &&
+                <span className="chat-composer__sent" role="status">✓ 送信済</span>}
             </button>
           </div>
         </div>

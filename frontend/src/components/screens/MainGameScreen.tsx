@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { endDiscussion, startDiscussion, startNight } from "../../api/client";
 import { PHASE_LABELS, type GameView } from "../../api/types";
+import { SoundButton } from "../../sound/GameSound";
 import { AiBudgetNotice } from "../common/AiBudgetNotice";
+import { PhaseEffects, PhaseSeal } from "../council/PhaseEffects";
 import { Morning } from "../council/Morning";
 import { Relationships } from "../council/Relationships";
 import { displayDay as dayNumber } from "../council/publicDay";
@@ -129,6 +131,7 @@ export function MainGameScreen() {
       }
     }}>
       <div className="hall-art" aria-hidden="true" />
+      <PhaseEffects view={view} />
       <header className="council-top">
         <div className="top-group">
           <button type="button" className="tool" onClick={() => setOverlay("role")}><Icon />夜の記録</button>
@@ -142,6 +145,7 @@ export function MainGameScreen() {
           </div>
         </div>
         <div className="top-group">
+          <SoundButton />
           {phase === "discussion" && <button type="button" className="tool advance" disabled={busy}
             onClick={() => spectating ? void runAction(endDiscussion) : setOverlay("advance")}
             title={spectating ? "残りのAI発言をすべて処理して投票結果まで進めます" : undefined}>
@@ -158,6 +162,7 @@ export function MainGameScreen() {
         <VotePanel selection={selected} />
         {(phase === "dawn" || phase === "vote_result") &&
           <div className="phase-announcement">
+            <PhaseSeal phase={phase} />
             <p>{announcement(view)}</p>
             <button className="btn btn--primary" disabled={busy}
               onClick={() => void runAction(phase === "dawn" ? startDiscussion : startNight)}>

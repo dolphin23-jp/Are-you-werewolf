@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { resolveNight, submitNightAction } from "../../api/client";
+import { playCue } from "../../sound/audio";
 import { useGameStore } from "../../state/gameStore";
+import { ActionForm, ActionStatus } from "../council/PhaseEffects";
 import { targetAction, useSelectedTarget, type TargetProps } from "../council/targetAction";
+
+const titles = { divine: "占い", guard: "護衛", attack: "襲撃" };
 
 export function NightActionPanel({ selection }: TargetProps = {}) {
   const view = useGameStore((s) => s.view);
@@ -9,39 +13,42 @@ export function NightActionPanel({ selection }: TargetProps = {}) {
   const refreshView = useGameStore((s) => s.refreshView);
   const setError = useGameStore((s) => s.setError);
   const action = view ? targetAction(view) : null;
-  const turnKey = view ? `${view.day}:${view.phase}` : null;
+  const turnKey = view ? `${sessionId}:${view.day}:${view.phase}` : "";
   const [target, setTarget] = useSelectedTarget(action, turnKey, selection);
   const [submitting, setSubmitting] = useState(false);
+  const [receipt, setReceipt] = useState<{ turn: string; text: string }>();
 
   if (!view || !sessionId || view.phase !== "night") return null;
 
-  const isAlive = view.players.find((p) => p.player_id === view.your_player_id)?.alive ?? false;
-  if (!isAlive) {
-    return (
-      <div className="panel night-action-panel">
-        <p>あなたは既に脱落しています。AIの夜が進行中です...</p>
-      </div>
-    );
+  if (!view.players.find((p) => p.player_id === view.your_player_id)?.alive) {
+    return <ActionStatus phase="night" text="あなたは既に脱落しています。AIの夜が進行中です..." />;
   }
-
+  if (receipt?.turn === turnKey) {
+    return <ActionStatus phase="night" confirmed text={receipt.text} note="夜明けを待っています…" />;
+  }
   if (!action || action.kind === "vote") {
     const waitingMessage =
-      view.your_role === "werewolf"
+      view.your_role === "werewolf" && view.day > 0
         ? "アルファ人狼が襲撃先を決めています。人狼チャットで相談しましょう。"
         : "夜が更けています。AIたちが行動中です...";
-    return (
-      <div className="panel night-action-panel">
-        <p>{waitingMessage}</p>
-      </div>
-    );
+    return <ActionStatus phase="night" text={waitingMessage} />;
   }
 
-  const actionType = action.kind;
-  const handleSubmit = async () => {
-    if (!target) return;
+  const kind = action.kind;
+  const canSkip = kind === "divine" && view.day === 0;
+  const submit = async (skip = false) => {
+    const candidate = action.candidates.find((p) => p.player_id === target);
+    if (submitting || (skip ? !canSkip : !candidate)) return;
     setSubmitting(true);
     try {
-      await submitNightAction(sessionId, actionType, target);
+      if (skip) {
+        await resolveNight(sessionId);
+        setReceipt({ turn: turnKey, text: "初夜の占いを見送りました" });
+      } else if (candidate) {
+        await submitNightAction(sessionId, kind, candidate.player_id);
+        setReceipt({ turn: turnKey, text: `${titles[kind]}先を${candidate.name}に決めました` });
+        playCue(kind);
+      }
       setTarget("");
       await refreshView();
     } catch (e) {
@@ -51,39 +58,7 @@ export function NightActionPanel({ selection }: TargetProps = {}) {
     }
   };
 
-  const handleSkip = async () => {
-    setSubmitting(true);
-    try {
-      await resolveNight(sessionId);
-      await refreshView();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "処理に失敗しました");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="panel night-action-panel">
-      <h3>夜の行動: {action.label}</h3>
-      <select aria-label="夜の行動の対象" value={target} onChange={(e) => setTarget(e.target.value)} disabled={submitting}>
-        <option value="">対象を選択...</option>
-        {action.candidates.map((p) => (
-          <option key={p.player_id} value={p.player_id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <div className="night-action-panel__actions">
-        <button className="btn btn--primary" disabled={!target || submitting} onClick={() => void handleSubmit()}>
-          {action.label}
-        </button>
-        {actionType === "divine" && view.day === 0 && (
-          <button className="btn" disabled={submitting} onClick={() => void handleSkip()}>
-            占わずに進める
-          </button>
-        )}
-      </div>
-    </div>
-  );
+  return <ActionForm action={action} title={titles[kind] + "先"} target={target}
+    onSelect={setTarget} submitting={submitting} onSubmit={() => void submit()}
+    onSkip={canSkip ? () => void submit(true) : undefined} />;
 }

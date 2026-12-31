@@ -4,7 +4,9 @@ import { ROLE_LABELS, type DebugView, type GameView } from "../../api/types";
 import { downloadTranscript, getDebugView } from "../../api/client";
 import { useGameStore } from "../../state/gameStore";
 import { useState } from "react";
+import { MoonCrest } from "./MoonCrest";
 import "./pagesMode.css";
+import "./ceremony.css";
 
 const WINNER_LABELS: Record<string, string> = {
   village: "村人陣営の勝利",
@@ -95,7 +97,10 @@ export function GameOverScreen() {
   const setError = useGameStore((s) => s.setError);
   const [downloading, setDownloading] = useState(false);
 
-  if (!view) return null;
+  if (view?.phase !== "game_over") return null;
+
+  const faction = view.is_draw || !view.winner ? "draw" : view.winner;
+  const emblem = faction === "village" ? "villager" : faction;
 
   const resultLabel = view.is_draw
     ? "引き分け"
@@ -119,23 +124,26 @@ export function GameOverScreen() {
   };
 
   return (
-    <div className="screen screen--game-over">
-      <h1>{resultLabel}</h1>
-      <p className="lead">{view.victory_reason}</p>
+    <div className="screen screen--game-over ceremony" data-faction={faction}>
+      <div className="ceremony-ending">
+        <MoonCrest emblem={emblem} />
+        <h1>{resultLabel}</h1>
+        <p className="lead">{view.victory_reason}</p>
+      </div>
       <Replay key={view.session_id} view={view} />
 
-      {view.phase === "game_over" && view.mock_mode === "history" && <DecisionReview view={view} />}
+      {view.mock_mode === "history" && <DecisionReview view={view} />}
 
-      <button className="btn" onClick={handleShowRoles}>
+      <button className="btn" aria-expanded={debugMode} onClick={handleShowRoles}>
         {debugMode ? "役職一覧を隠す" : "全員の役職を見る"}
       </button>
 
-      {debugMode && debug && (
+      {debugMode && debug?.phase === "game_over" && debug.session_id === view.session_id && (
         <ul className="role-reveal-list">
           {debug.players.map((p) => (
             <li key={p.player_id}>
-              <strong>{p.name}</strong>: {ROLE_LABELS[p.role]}
-              {!p.alive && `(${deathLabel(p, true)})`}
+              <strong>{p.name}</strong><span>{ROLE_LABELS[p.role]}</span>
+              {!p.alive && <small>{deathLabel(p, true)}</small>}
             </li>
           ))}
         </ul>
