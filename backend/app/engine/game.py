@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from app.engine.events import EventBus, GameEvent, GameEventType
 from app.engine.night_resolver import NightResolver
+from app.engine.pack import record_pack_suggestion
 from app.engine.phases import Phase, PhaseEvent, next_phase
 from app.engine.roles import ROLE_DEFINITIONS, AlphaWolfTracker, RoleAssigner, RoleName
 from app.engine.speech_events import (
@@ -161,6 +162,7 @@ class GameController:
                 raise GameError("the werewolves must attack every night from night 1")
             result = self._night_resolver.resolve_night(self.state)
 
+        self.state.last_resolved_night = self.state.day
         for death in result.deaths:
             player = self.state.players[death.player_id]
             if player.role == RoleName.WEREWOLF:
@@ -312,11 +314,14 @@ class GameController:
             content=content,
             channel=chat_channel,
             day=self.state.day,
+            phase=self.state.phase,
             reply_to=reply_to,
             quote=quote,
             references=valid_references,
         )
         self.state.chat_log.append(message)
+        if chat_channel == ChatChannel.WOLF:
+            record_pack_suggestion(self.state, message)
         answered_ids = {message_id for message_id in [reply_to, *valid_references] if message_id}
         if answered_ids:
             pending = self.state.pending_questions.get(author_id, [])
@@ -332,6 +337,7 @@ class GameController:
                     "content": content,
                     "channel": chat_channel,
                     "day": self.state.day,
+                    "phase": self.state.phase,
                     "reply_to": reply_to,
                     "quote": quote,
                     "references": valid_references,

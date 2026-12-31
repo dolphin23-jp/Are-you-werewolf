@@ -1,24 +1,12 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { controlDiscussion, passDiscussionTurn, sendChat } from "../../api/client";
-import type { ChatChannel, ChatMessage } from "../../api/types";
+import type { ChatChannel, ChatMessage, GameView } from "../../api/types";
 import { useGameStore } from "../../state/gameStore";
 import { TypingIndicator } from "../common/TypingIndicator";
-import { Portrait } from "../council/Portrait";
+import { ChatHistory, ChatComparison } from "./ChatHistory";
+import { displayDay } from "../council/publicDay";
+import { dayLabel, normalizeSearch, useBookmarks } from "./chatLog";
 import "./chatDock.css";
-
-const MESSAGE_REFERENCE_RE = /(【m\d+(?:への回答)?】|\[m\d+\]|m\d+)/g;
-
-function MessageBody({ content, onReference }: { content: string; onReference: (id: string) => void }) {
-  return content.split(MESSAGE_REFERENCE_RE).map((part, index) => {
-    const id = part.match(/m\d+/)?.[0];
-    if (!id) return <Fragment key={index}>{part}</Fragment>;
-    return (
-      <button key={index} type="button" className="chat-message__reference" onClick={() => onReference(id)}>
-        {part}
-      </button>
-    );
-  });
-}
 
 interface ChatPanelProps {
   expanded?: boolean;
@@ -29,11 +17,22 @@ interface ChatPanelProps {
 
 const CHANNEL_NAMES = { public: "全体", wolf: "人狼", freemason: "共有者" };
 const EMPTY_DRAFT = { text: "", replies: [] as ChatMessage[] };
+const messageDay = (m: ChatMessage) => m.phase ? displayDay({ day: m.day, phase: m.phase }) : m.day;
 
-export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }: ChatPanelProps) {
+export function ChatPanel(props: ChatPanelProps) {
   const view = useGameStore((s) => s.view);
   const sessionId = useGameStore((s) => s.sessionId);
-  const playerNames = useGameStore((s) => s.playerNames);
+  if (!view || !sessionId || view.session_id !== sessionId) return null;
+  return <SessionChat key={`${sessionId}:${view.your_player_id}:${view.your_role}`}
+    {...props} view={view} sessionId={sessionId} />;
+}
+
+function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage, onInspect }:
+  ChatPanelProps & { view: GameView; sessionId: string }) {
+  const names = useGameStore((s) => s.playerNames);
+  const playerNames: Record<string, string> = Object.fromEntries(
+    view.players.map((p) => [p.player_id, names[p.player_id] ?? p.name]),
+  );
   const refreshView = useGameStore((s) => s.refreshView);
   const setError = useGameStore((s) => s.setError);
   const selectedSpeakerId = useGameStore((s) => s.selectedSpeakerId);
@@ -41,6 +40,21 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
 
   const [tab, setTab] = useState<ChatChannel>("public");
   const [selectedDay, setSelectedDay] = useState<number | "all">("all");
+  const [keyword, setKeyword] = useState("");
+  const [onlySaved, setOnlySaved] = useState(false);
+  const [privateSpeaker, setPrivateSpeaker] = useState<string | null>(null);
+  const [comparison, setComparison] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const bookmarks = useBookmarks(sessionId, view.your_player_id);
+  const speaker = tab === "public" ? selectedSpeakerId : privateSpeaker;
+  const localSelection = useRef<string | null>(null);
+  const query = normalizeSearch(keyword);
+  const today = displayDay(view);
+  const pastDay = selectedDay !== "all" && selectedDay < today;
+  const filtered = Boolean(query || speaker || onlySaved);
+  const reviewing = expanded && (pastDay || filtered);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const [focusComposer, setFocusComposer] = useState(false);
   // A jump from a private conversation to a public speech bubble must never
   // carry either the text or a private quote into the public composer.
   const [drafts, setDrafts] = useState<Partial<Record<ChatChannel, typeof EMPTY_DRAFT>>>({});
@@ -54,9 +68,9 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
   const [jump, setJump] = useState<{ id: string }>();
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [newMessageCount, setNewMessageCount] = useState(0);
-  const awaiting = view?.phase === "discussion" && view.awaiting_your_speech;
-  const waitToken = view?.speech_wait_token ?? null;
-  const seconds = view?.speech_wait_remaining_seconds ?? 0;
+  const awaiting = view.phase === "discussion" && view.awaiting_your_speech;
+  const waitToken = view.speech_wait_token;
+  const seconds = view.speech_wait_remaining_seconds;
   const [countdown, setCountdown] = useState({ token: waitToken, seconds });
   const waitRemaining = countdown.token === waitToken ? countdown.seconds : seconds;
   const chatLogRef = useRef<HTMLDivElement>(null);
@@ -64,50 +78,97 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
   const followLatest = useRef(true);
   const autoPassedToken = useRef<string | null>(null);
 
-  useLayoutEffect(() => {
-    if (!selectedSpeakerId) return;
-    setTab("public");
-    setSelectedDay("all");
-  }, [selectedSpeakerId]);
+  const scrollTop = useRef(0);
+  // Normalize the transcript at the boundary. Private chat also stays open
+  // through dawn, when the engine still records the preceding night's number.
+  const channelMessages = (tab === "public" ? view.public_chat : view.private_chat)
+    .filter((m) => m.channel === tab)
+    .map((m) => m.phase === "dawn" ? { ...m, day: messageDay(m) } : m);
+  const messages = channelMessages.filter((m) =>
+    (selectedDay === "all" || m.day === selectedDay) &&
+    (!speaker || m.author_id === speaker) &&
+    (!onlySaved || bookmarks.has(m)) &&
+    (!query || normalizeSearch(m.content).includes(query)),
+  );
+  const comparisonMessages = comparison.flatMap((id) =>
+    channelMessages.filter((m) => m.message_id === id),
+  );
 
   useLayoutEffect(() => {
-    if (!focusMessage) return;
+    if (!selectedSpeakerId || localSelection.current === selectedSpeakerId) return;
+    // A filter requested from a seat opens that player's public history.
     setTab("public");
-    setSelectedSpeakerId(null);
     setSelectedDay("all");
+    setOnlySaved(false);
+    setKeyword("");
+  }, [selectedSpeakerId]);
+
+  // Only a new jump request changes the filters. Polls replace the entire
+  // view object frequently, even while someone is reading an older day.
+  const source = focusMessage && view.public_chat.find((m) => m.message_id === focusMessage.id);
+  const focusedDay = source && messageDay(source) < today ? messageDay(source) : "all";
+  const lastFocus = useRef<typeof focusMessage>();
+  useLayoutEffect(() => {
+    if (!focusMessage || lastFocus.current === focusMessage) return;
+    lastFocus.current = focusMessage;
+    setTab("public");
+    localSelection.current = null;
+    setSelectedSpeakerId(null);
+    setSelectedDay(focusedDay);
+    setOnlySaved(false);
+    setKeyword("");
     setJump(focusMessage);
-  }, [focusMessage, setSelectedSpeakerId]);
+  }, [focusMessage, focusedDay, setSelectedSpeakerId]);
+
+  useLayoutEffect(() => {
+    setComparison([]);
+    setCompareOpen(false);
+  }, [tab]);
+
+  useLayoutEffect(() => {
+    if (!focusComposer) return;
+    composerRef.current?.focus({ preventScroll: true });
+    setFocusComposer(false);
+  }, [focusComposer]);
 
   useLayoutEffect(() => {
     previousMessageCount.current = 0;
-    followLatest.current = true;
+    scrollTop.current = 0;
+    followLatest.current = !pastDay && !filtered;
     setNewMessageCount(0);
-  }, [tab, selectedDay, selectedSpeakerId, expanded]);
+    if (chatLogRef.current) chatLogRef.current.scrollTop = 0;
+  }, [tab, selectedDay, speaker, query, onlySaved, filtered, pastDay]);
 
   useLayoutEffect(() => {
     const log = chatLogRef.current;
-    if (!log || !view) return;
-    const count = tab === "public" ? view.public_chat.length : view.private_chat.length;
-    const added = Math.max(0, count - previousMessageCount.current);
-    previousMessageCount.current = count;
+    if (!log) return;
+    log.scrollTop = followLatest.current ? log.scrollHeight : scrollTop.current;
+  }, [expanded]);
+
+  useLayoutEffect(() => {
+    const log = chatLogRef.current;
+    if (!log) return;
+    const added = Math.max(0, messages.length - previousMessageCount.current);
+    previousMessageCount.current = messages.length;
     if (jump) {
       const element = document.getElementById(`chat-${jump.id}`);
       if (element && log.contains(element)) {
         element.scrollIntoView?.({ block: "center" });
         followLatest.current = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+        scrollTop.current = log.scrollTop;
         setHighlightedId(jump.id);
       }
       setJump(undefined);
       return;
     }
-    if (added === 0) return;
+    if (added === 0 || reviewing) return;
     if (followLatest.current) {
       log.scrollTo?.({ top: log.scrollHeight });
       setNewMessageCount(0);
-    } else if (selectedDay === "all" && !selectedSpeakerId) {
+    } else {
       setNewMessageCount((current) => current + added);
     }
-  }, [expanded, tab, selectedDay, selectedSpeakerId, jump, view]);
+  }, [expanded, tab, selectedDay, speaker, query, onlySaved, jump, messages.length, reviewing]);
 
   useEffect(() => {
     if (!highlightedId) return;
@@ -137,9 +198,7 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
       .catch((error: unknown) => {
         setError(error instanceof Error ? error.message : "パスに失敗しました");
       });
-  }, [refreshView, sessionId, setError, awaiting, view?.discussion_paused, waitRemaining, waitToken]);
-
-  if (!view || !sessionId) return null;
+  }, [refreshView, sessionId, setError, awaiting, view.discussion_paused, waitRemaining, waitToken]);
 
   const isAlive = view.players.find((p) => p.player_id === view.your_player_id)?.alive ?? false;
   const canUseWolfChat = view.your_role === "werewolf";
@@ -148,22 +207,13 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
   const canSendPublic = isAlive && view.phase === "discussion";
   const canSendPrivate =
     isAlive && (tab === "wolf" ? canUseWolfChat : tab === "freemason" ? canUseFreemasonChat : false);
-  const canSend = tab === "public" ? canSendPublic : canSendPrivate;
+  const canWrite = tab === "public" ? canSendPublic : canSendPrivate;
+  const canSend = canWrite && !reviewing;
+  const availableDays = Array.from(new Set([
+    ...Array.from({ length: today }, (_, i) => i + 1),
+    ...channelMessages.map((m) => m.day),
+  ])).sort((a, b) => a - b);
 
-  const channelMessages =
-    tab === "public" ? view.public_chat : view.private_chat.filter((m) => m.channel === tab);
-  const availableDays = Array.from(
-    new Set([
-      ...channelMessages.map((message) => message.day),
-      ...view.vote_history.map((vote) => vote.day),
-      ...(tab === "public" && view.day > 0 ? [view.day] : []),
-    ]),
-  ).sort((a, b) => a - b);
-  const messages = channelMessages.filter(
-    (message) =>
-      (selectedDay === "all" || message.day === selectedDay) &&
-      (tab !== "public" || selectedSpeakerId === null || message.author_id === selectedSpeakerId),
-  );
   const visibleVotes = view.vote_history.filter(
     (vote) => selectedDay === "all" || vote.day === selectedDay,
   );
@@ -176,23 +226,35 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
       return { day, round, counts: [...counts.entries()].sort((a, b) => b[1].length - a[1].length) };
     },
   );
-  const nameClass = (playerId: string) => {
-    const role = view.co_declarations.find((claim) => claim.player_id === playerId)?.claimed_role;
-    const confirmedWhite = (view.public_result_claims ?? []).some(
-      (claim) => claim.target_id === playerId && !claim.is_werewolf,
-    );
-    return `chat-message__author player-name--${role ?? (confirmedWhite ? "white" : "gray")}`;
+  const setSpeaker = (id: string | null) => {
+    if (tab !== "public") setPrivateSpeaker(id);
+    else {
+      localSelection.current = id;
+      setSelectedSpeakerId(id);
+    }
   };
-  const publicDeathDay = (player: (typeof view.players)[number]) =>
-    player.death_day === null
-      ? null
-      : player.death_cause === "night_death" || player.death_cause === "first_victim"
-        ? player.death_day + 1
-        : player.death_day;
+  const clearFilters = () => {
+    setSpeaker(null);
+    setKeyword("");
+    setOnlySaved(false);
+    setSelectedDay("all");
+  };
+  const goLive = () => {
+    clearFilters();
+    followLatest.current = true;
+    if (chatLogRef.current) chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight;
+    setNewMessageCount(0);
+  };
+  const toggleCompare = (id: string) => {
+    const next = comparison.includes(id) ? comparison.filter((item) => item !== id)
+      : [...comparison.slice(-1), id];
+    setComparison(next);
+    setCompareOpen(next.length === 2);
+  };
 
   const handleSend = async () => {
     const content = draft.trim();
-    if (!content || !canSend || sending) return;
+    if (!content || !canSend || sending || replyingTo.some((m) => m.channel !== tab)) return;
     setSending(true);
     try {
       await sendChat(
@@ -213,17 +275,19 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
   };
 
   const jumpToMessage = (messageId: string) => {
-    if (!messages.some((m) => m.message_id === messageId)) {
-      if (!channelMessages.some((m) => m.message_id === messageId)) return;
-      setSelectedSpeakerId(null);
-      setSelectedDay("all");
-    }
+    const target = channelMessages.find((m) => m.message_id === messageId);
+    if (!target) return;
+    if (!messages.includes(target)) clearFilters();
+    if (target.day < today) setSelectedDay(target.day);
     setJump({ id: messageId });
   };
 
   const selectReply = (message: ChatMessage) => {
+    if (!canWrite || message.channel !== tab) return;
     updateDraft({ replies: [message] });
-    jumpToMessage(message.message_id);
+    if (reviewing || message.day < today) goLive();
+    else jumpToMessage(message.message_id);
+    setFocusComposer(true);
   };
 
   const toggleQuestionReply = (message: ChatMessage) => {
@@ -264,8 +328,10 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
   };
 
   const changeChannel = (channel: ChatChannel) => {
+    if (channel === tab) return;
     setTab(channel);
-    setSelectedDay("all");
+    clearFilters();
+    setPrivateSpeaker(null);
     setSelectedSpeakerId(null);
   };
   const latest = channelMessages.at(-1);
@@ -274,7 +340,7 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
     view.discussion_progress.total > 0 &&
     view.discussion_progress.spoken >= view.discussion_progress.total;
   const notice = tab === "public" && view.mock_notice;
-  const packChoices = view.mock_mode === "history" && tab === "wolf" && isAlive
+  const packChoices = view.mock_mode === "history" && tab === "wolf" && canSend
     ? view.players.filter((p) => p.alive && p.player_id !== view.your_player_id && !view.allies.includes(p.player_id))
     : [];
   const channel = CHANNEL_NAMES[tab];
@@ -282,42 +348,68 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
 
   const expandedLog = expanded && (
     <>
-      <div className="chat-panel__tabs">
-        {(["public", "wolf", "freemason"] as const).map((id) => {
-          if ((id === "wolf" && !canUseWolfChat) || (id === "freemason" && !canUseFreemasonChat)) return null;
-          return (
-            <button
-              key={id}
-              className={tab === id ? "tab tab--active" : "tab"}
-              aria-pressed={tab === id}
-              onClick={() => changeChannel(id)}
-            >
-              {CHANNEL_NAMES[id]}チャット
+      <div className="chat-log__navigation">
+        <div className="chat-panel__tabs">
+          <strong className="chat-log__title">発言ログ</strong>
+          {(["public", "wolf", "freemason"] as const).map((id) => {
+            if ((id === "wolf" && !canUseWolfChat) || (id === "freemason" && !canUseFreemasonChat)) return null;
+            return (
+              <button
+                key={id}
+                className={tab === id ? "tab tab--active" : "tab"}
+                aria-pressed={tab === id}
+                onClick={() => changeChannel(id)}
+              >
+                {id !== "public" && <svg className="chat-log__lock" aria-hidden="true" width="14" height="16"
+                  viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                  <path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3" />
+                </svg>}{CHANNEL_NAMES[id]}チャット
+              </button>
+            );
+          })}
+          {onExpand && (
+            <button type="button" className="chat-dock__collapse" aria-label="チャットを閉じる" aria-expanded onClick={() => onExpand(false)}>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="m4 7 6 6 6-6" />
+              </svg>
             </button>
-          );
-        })}
-        {onExpand && (
-          <button type="button" className="chat-dock__collapse" aria-label="チャットを閉じる" aria-expanded onClick={() => onExpand(false)}>
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <path d="m4 7 6 6 6-6" />
-            </svg>
-          </button>
+          )}
+        </div>
+
+        <div className="chat-panel__days" aria-label="日付別ログ">
+          <button className={selectedDay === "all" ? "tab tab--active" : "tab"} aria-pressed={selectedDay === "all"} onClick={() => setSelectedDay("all")}>全日程</button>
+          {availableDays.map((day) => (
+            <button key={day} className={selectedDay === day ? "tab tab--active" : "tab"} aria-pressed={selectedDay === day} aria-current={day === today ? "date" : undefined} onClick={() => setSelectedDay(day)}>
+              {dayLabel(day)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="chat-log__tools">
+        {(tab === "public" || channelMessages.length > 0) && (
+          <select aria-label="発言者で絞り込む" value={speaker ?? ""} onChange={(e) => setSpeaker(e.target.value || null)}>
+            <option value="">発言者</option>
+            {view.players.filter((p) => tab === "public" || channelMessages.some((m) => m.author_id === p.player_id))
+              .map((p) => <option key={p.player_id} value={p.player_id}>{playerNames[p.player_id]}</option>)}
+          </select>
         )}
-      </div>
-
-      <div className="chat-panel__days" aria-label="日付別ログ">
-        <button className={selectedDay === "all" ? "tab tab--active" : "tab"} onClick={() => setSelectedDay("all")}>全日程</button>
-        {availableDays.map((day) => (
-          <button key={day} className={selectedDay === day ? "tab tab--active" : "tab"} onClick={() => setSelectedDay(day)}>
-            {day}日目
-          </button>
-        ))}
-      </div>
-
-      {tab === "public" && selectedSpeakerId && (
-        <button className="speaker-filter" onClick={() => setSelectedSpeakerId(null)}>
-          {playerNames[selectedSpeakerId] ?? selectedSpeakerId}の発言のみ ×
+        {speaker && (
+          <button type="button" className="speaker-filter" onClick={() => setSpeaker(null)}
+            aria-label={`${playerNames[speaker] ?? speaker}の発言のみ ×`}>×</button>
+        )}
+        <input type="search" value={keyword} aria-label="発言を検索" placeholder="発言を検索"
+          onChange={(e) => setKeyword(e.target.value)} />
+        <button type="button" aria-pressed={onlySaved} aria-label="お気に入りのみ"
+          onClick={() => setOnlySaved(!onlySaved)} title="お気に入りのみ">
+          ★ {channelMessages.filter(bookmarks.has).length}
         </button>
+      </div>
+      {comparison.length > 0 && (
+        <div className="chat-log__compare-bar">
+          {comparison.length === 1 ? <span>比較 1/2 · もう1件選択</span>
+            : <button type="button" onClick={() => setCompareOpen(true)}>2件の発言を比較</button>}
+          <button type="button" onClick={() => setComparison([])}>比較を解除</button>
+        </div>
       )}
 
       <div
@@ -325,107 +417,28 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
         ref={chatLogRef}
         onScroll={(event) => {
           const element = event.currentTarget;
+          scrollTop.current = element.scrollTop;
           followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
           if (followLatest.current) {
             setNewMessageCount(0);
           }
         }}
       >
-        {tab === "public" && selectedDay !== "all" && (
-          <>
-            {view.players.filter((player) => publicDeathDay(player) === selectedDay && player.death_cause === "first_victim").map((player) => (
-              <p className="system-message" key={`first-${player.player_id}`}>初日犠牲者（{player.name}）が死亡しました</p>
-            ))}
-            {view.players.filter((player) => publicDeathDay(player) === selectedDay && player.death_cause === "night_death").length > 0 && (
-              <p className="system-message">{view.players.filter((player) => publicDeathDay(player) === selectedDay && player.death_cause === "night_death").map((player) => player.name).join("、")}が死体となって発見されました</p>
-            )}
-            {selectedDay > 1 && selectedDay <= view.day && view.players.every(
-              (player) => publicDeathDay(player) !== selectedDay || player.death_cause !== "night_death",
-            ) && (
-              <p className="system-message">昨夜は誰も死体となって発見されませんでした</p>
-            )}
-          </>
-        )}
-        {messages.length === 0 && <p className="chat-panel__empty">まだ発言はありません</p>}
-        {messages.map((m, index) => {
-          const source = m.reply_to
-            ? channelMessages.find((candidate) => candidate.message_id === m.reply_to)
-            : undefined;
-          // A quote visually starts a new conversational unit. Keeping the author on
-          // that line prevents a consecutive post from looking like somebody else's.
-          const grouped = index > 0 && messages[index - 1].author_id === m.author_id && messages[index - 1].day === m.day && !m.reply_to;
-          const showDay = selectedDay === "all" && (index === 0 || messages[index - 1].day !== m.day);
-          return (
-            <Fragment key={m.message_id}>
-              {showDay && <div className="chat-day-separator">{m.day}日目</div>}
-              <div
-                id={`chat-${m.message_id}`}
-                className={[
-                  "chat-message",
-                  m.author_id === view.your_player_id ? "chat-message--you" : "",
-                  grouped ? "chat-message--grouped" : "",
-                  highlightedId === m.message_id ? "chat-message--highlighted" : "",
-                ].filter(Boolean).join(" ")}
-              >
-                <div className="chat-message__author-column">
-                  {!grouped && (
-                    <button
-                      className={nameClass(m.author_id)}
-                      onClick={() => onInspect ? onInspect(m.author_id) : setSelectedSpeakerId(m.author_id)}
-                    >
-                      <Portrait playerId={m.author_id} className="chat-dock__portrait" />
-                      {playerNames[m.author_id] ?? m.author_id}
-                    </button>
-                  )}
-                </div>
-                <div className="chat-message__content">
-                  {m.reply_to && (
-                    <button
-                      type="button"
-                      className="chat-message__quote"
-                      onClick={() => jumpToMessage(m.reply_to!)}
-                    >
-                      <strong>{source ? playerNames[source.author_id] ?? source.author_id : m.reply_to}</strong>
-                      <span>{m.quote || source?.content.slice(0, 160) || "元発言を表示"}</span>
-                    </button>
-                  )}
-                  {(m.references ?? []).length > 0 && (
-                    <div className="chat-message__references">
-                      同時返信:
-                      {(m.references ?? []).map((messageId) => (
-                        <button key={messageId} type="button" onClick={() => jumpToMessage(messageId)}>
-                          [{messageId}]
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <span className="chat-message__body">
-                    <MessageBody content={m.content} onReference={jumpToMessage} />
-                  </span>
-                  {notice && notice.message_id === m.message_id && (
-                    <small className="claim-feedback" role="status">手帳に反映&#x3000;{notice.text}</small>
-                  )}
-                  <button
-                    className="chat-message__reply-button"
-                    type="button"
-                    onClick={() => selectReply(m)}
-                    aria-label={`${m.message_id}に返信`}
-                  >
-                    返信
-                  </button>
-                </div>
-              </div>
-            </Fragment>
-          );
-        })}
-        {tab === "public" && selectedDay !== "all" && view.players
-          .filter((player) => player.death_day === selectedDay && player.death_cause === "executed")
-          .map((player) => (
-            <p className="system-message" key={`executed-${player.player_id}`}>
-              投票の結果、{player.name}が処刑されました
-            </p>
-          ))}
-        {tab === "public" && visibleVotes.length > 0 && (
+        <ChatHistory
+          view={view} playerNames={playerNames} today={today} days={availableDays}
+          selectedDay={selectedDay} filtered={filtered} tab={tab}
+          messages={messages} channelMessages={channelMessages}
+          canWrite={canWrite} highlightedId={highlightedId} bookmarks={bookmarks}
+          comparison={comparison} onCompare={toggleCompare} onReply={selectReply}
+          onReference={jumpToMessage}
+          onAuthor={(id) => {
+            if (!onInspect) return setSpeaker(id);
+            followLatest.current = false;
+            if (chatLogRef.current) scrollTop.current = chatLogRef.current.scrollTop;
+            onInspect(id);
+          }}
+        />
+        {tab === "public" && !filtered && visibleVotes.length > 0 && (
           <details className="vote-history">
             <summary>投票記録</summary>
             {voteGroups.map((group) => (
@@ -440,6 +453,9 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
         )}
       </div>
 
+      {compareOpen && comparisonMessages.length === 2 &&
+        <ChatComparison messages={comparisonMessages} names={playerNames}
+          onDismiss={() => setCompareOpen(false)} onRemove={toggleCompare} />}
       {newMessageCount > 0 && (
         <button
           className="new-message-badge"
@@ -476,7 +492,7 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
               </>
             ) : view.discussion_paused ? (
               <>
-                <strong>AI議論は一時停止中です</strong>
+                <strong>一時停止中</strong>
                 <button className="btn" type="button" disabled={controlling} onClick={() => void handleDiscussionControl("step")}>
                   次の1発言
                 </button>
@@ -507,11 +523,11 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
             </button>
           </div>
         )}
-        {!privateChat && view.phase === "discussion" && view.pending_questions.length > 0 && (
+        {!reviewing && !privateChat && view.phase === "discussion" && view.pending_questions.length > 0 && (
           <div className="pending-questions">
             <strong>あなたへの未回答質問</strong>
             {view.pending_questions.map((question) => {
-              const source = view.public_chat.find(
+              const source = channelMessages.find(
                 (message) => message.message_id === question.source_message_id,
               );
               return (
@@ -548,7 +564,6 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
           aria-expanded={false}
           aria-describedby="chat-preview"
           onClick={() => {
-            changeChannel(tab);
             onExpand?.(true);
           }}
         >
@@ -557,12 +572,12 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
               {privateChat ? <path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3" />
                 : <path d="M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6" />}
             </svg>
-            {multipleChannels ? channel : "チャット"}
+            {privateChat ? `${channel}ログ` : "発言ログ"}
           </span>
           <span id="chat-preview" className="chat-dock__preview">
             {notice && latest?.message_id === notice.message_id
               ? <b role="status">手帳に反映&#x3000;{notice.text}</b>
-              : latest ? <><b>{playerNames[latest.author_id] ?? latest.author_id}</b> {latest.content}</> : "まだ発言はありません"}
+              : latest ? <>{latest.day < today && `${dayLabel(latest.day)} `}<b>{playerNames[latest.author_id] ?? latest.author_id}</b> {latest.content}</> : "まだ発言はありません"}
           </span>
           {complete ? <span className="chat-dock__alert">発言終了</span>
             : view.phase === "discussion" && view.discussion_paused && <span className="chat-dock__alert">一時停止中</span>}
@@ -574,16 +589,22 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
         </button>
       )}
       {expandedLog}
-      {(canSend || expanded) && (
-        <div className="chat-composer">
+      {reviewing ? (
+        <div className="chat-log__review">
+          <span>{pastDay ? `${dayLabel(selectedDay)}の過去ログ` : "絞り込み中"} · 閲覧のみ</span>
+          <button type="button" className="btn" onClick={goLive}>最新に戻る</button>
+        </div>
+      ) : (canSend || expanded) && (
+        <div className="chat-composer" key={tab}>
           {replyingTo.length > 0 && (
             <div className="reply-preview">
-              <span>返信先 {replyingTo.map((message) => `[${message.message_id}] ${playerNames[message.author_id] ?? message.author_id}`).join("、")}</span>
+              <span>返信先 {replyingTo.map((message) => `[${message.message_id}] ${playerNames[message.author_id] ?? message.author_id}${message.day < today ? "（" + dayLabel(message.day) + "）" : ""}`).join("、")}</span>
               <button type="button" onClick={() => updateDraft({ replies: [] })} aria-label="返信をキャンセル">×</button>
             </div>
           )}
           <div className="chat-composer__row">
             <textarea
+              ref={composerRef}
               value={draft}
               rows={expanded ? 2 : 1}
               aria-label={`${channel}チャットへの発言`}
@@ -596,7 +617,8 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
               }}
               disabled={!canSend || sending}
               maxLength={1500}
-              placeholder={!canSend ? "現在は発言できません" : privateChat ? `${channel}だけに発言…` : "発言を入力..."}
+              placeholder={!canSend ? "現在は発言できません" : privateChat ? `${channel}だけに発言…`
+                : today > 1 ? `${dayLabel(today)}の全体に発言…` : "発言を入力..."}
             />
             <button className="btn" disabled={!canSend || sending || !draft.trim()} onClick={() => void handleSend()}>
               {multipleChannels ? `${channel}に送信` : "送信"}

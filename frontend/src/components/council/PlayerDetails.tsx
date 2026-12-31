@@ -3,11 +3,15 @@ import { ROLE_LABELS, type VoteRecordEntry } from "../../api/types";
 import { useGameStore } from "../../state/gameStore";
 import { Portrait } from "./Portrait";
 import { targetAction } from "./targetAction";
+import { type Note, readNote, noteKey, deathLabel } from "./records";
+import { PlayerTimeline } from "./PlayerTimeline";
 import "./PlayerDetails.css";
 
 interface PlayerDetailsProps {
   playerId: string;
   onFilter: (id: string) => void;
+  onMessage?: (id: string) => void;
+  onMark?: (key: string, mark: string) => void;
   onTarget: (id: string) => void;
 }
 
@@ -18,22 +22,7 @@ const targetLabels = {
   attack: "襲撃先に選ぶ",
 };
 
-interface Note {
-  mark: string;
-  text: string;
-}
-
-function readNote(key: string): Note {
-  try {
-    const note = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    if (typeof note?.mark === "string" && typeof note?.text === "string") return note;
-  } catch {
-    // Storage can be blocked by the browser.
-  }
-  return { mark: "", text: "" };
-}
-
-function PrivateNote({ storageKey }: { storageKey: string }) {
+function PrivateNote({ storageKey, onMark }: { storageKey: string; onMark?: (key: string, mark: string) => void }) {
   const [note, setNote] = useState(() => readNote(storageKey));
   const [failed, setFailed] = useState(false);
 
@@ -41,6 +30,7 @@ function PrivateNote({ storageKey }: { storageKey: string }) {
     setNote(next);
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(next));
+      if (next.mark !== note.mark) onMark?.(storageKey, next.mark);
       setFailed(false);
     } catch {
       setFailed(true);
@@ -88,7 +78,8 @@ function voteRounds(votes: VoteRecordEntry[], playerId: string) {
   return [...rounds].reverse();
 }
 
-export function PlayerDetails({ playerId, onFilter, onTarget }: PlayerDetailsProps) {
+export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage }: PlayerDetailsProps) {
+  const [history, setHistory] = useState(false);
   const view = useGameStore((s) => s.view);
   const player = view?.players.find((p) => p.player_id === playerId);
   if (!view || !player) return null;
@@ -104,8 +95,8 @@ export function PlayerDetails({ playerId, onFilter, onTarget }: PlayerDetailsPro
   );
   const messages = view.public_chat.filter((m) => m.author_id === playerId);
   const votes = voteRounds(view.vote_history, playerId);
-  const storageKey = `werewolf:notes:${view.session_id}:${view.your_player_id}:${playerId}`;
-  const status = player.alive ? "生存" : player.death_cause === "executed" ? "処刑" : "死亡";
+  const storageKey = noteKey(view, playerId);
+  const status = deathLabel(player);
 
   return (
     <article className="player-details">
@@ -120,47 +111,52 @@ export function PlayerDetails({ playerId, onFilter, onTarget }: PlayerDetailsPro
         <button type="button" onClick={() => onFilter(playerId)}>
           発言を見る（{messages.length}）
         </button>
+        <button type="button" aria-pressed={history} onClick={() => setHistory(!history)}>
+          {history ? "概要に戻る" : "人物別年表"}
+        </button>
         {action?.candidates.some((p) => p.player_id === playerId) && (
           <button type="button" className="player-details__target" onClick={() => onTarget(playerId)}>
             {targetLabels[action.kind]}
           </button>
         )}
       </div>
-      {messages.length > 0 && (
+      {history ? <PlayerTimeline view={view} player={player} onMessage={onMessage} /> : <>
+        {messages.length > 0 && (
+          <section>
+            <h4>{player.alive ? "直近の発言" : "最後の発言"}</h4>
+            <p className="player-details__quote">{messages.at(-1)?.content}</p>
+          </section>
+        )}
+        {(results.length > 0 || partners.length > 0) && (
+          <section>
+            <h4>公開された申告</h4>
+            {results.map((claim, index) => (
+              <p key={index}>
+                {claim.day}日目 {name(claim.claimant_id)}（{claim.result_type === "seer" ? "占い" : "霊媒"}）
+                → {name(claim.target_id)} {claim.is_werewolf ? "● 黒" : "○ 白"}
+              </p>
+            ))}
+            {partners.map((claim, index) => (
+              <p key={index}>
+                {name(claim.claimant_id)} の共有相方 {name(claim.partner_id)}
+                （{claim.confirmed ? "確認済み" : "確認待ち"}）
+              </p>
+            ))}
+          </section>
+        )}
+        <PrivateNote key={storageKey} storageKey={storageKey} onMark={onMark} />
         <section>
-          <h4>直近の発言</h4>
-          <p className="player-details__quote">{messages.at(-1)?.content}</p>
-        </section>
-      )}
-      {(results.length > 0 || partners.length > 0) && (
-        <section>
-          <h4>公開された申告</h4>
-          {results.map((claim, index) => (
-            <p key={index}>
-              {claim.day}日目 {name(claim.claimant_id)}（{claim.result_type === "seer" ? "占い" : "霊媒"}）
-              → {name(claim.target_id)} {claim.is_werewolf ? "● 黒" : "○ 白"}
-            </p>
-          ))}
-          {partners.map((claim, index) => (
-            <p key={index}>
-              {name(claim.claimant_id)} の共有相方 {name(claim.partner_id)}
-              （{claim.confirmed ? "確認済み" : "確認待ち"}）
-            </p>
+          <h4>投票履歴</h4>
+          {votes.length === 0 && <p>まだ投票記録はありません</p>}
+          {votes.map(([round, { target, voters }]) => (
+            <div key={round} className="player-details__vote">
+              <small>{round}</small>
+              <p>投票先 {target ? name(target) : "なし"}</p>
+              <p>得票 {voters.length}票 {voters.map(name).join("、")}</p>
+            </div>
           ))}
         </section>
-      )}
-      <PrivateNote key={storageKey} storageKey={storageKey} />
-      <section>
-        <h4>投票履歴</h4>
-        {votes.length === 0 && <p>まだ投票記録はありません</p>}
-        {votes.map(([round, { target, voters }]) => (
-          <div key={round} className="player-details__vote">
-            <small>{round}</small>
-            <p>投票先 {target ? name(target) : "なし"}</p>
-            <p>得票 {voters.length}票 {voters.map(name).join("、")}</p>
-          </div>
-        ))}
-      </section>
+      </>}
     </article>
   );
 }

@@ -1,0 +1,31 @@
+.relations { padding-block: 6px; }
+.relation-filters, .relation-types { display: flex; gap: 6px; margin-bottom: 8px; }
+.relation-filters select, .relation-types button {
+  min-width: 0; flex: 1; color: var(--text); background: #0a1120; border: 1px solid var(--border);
+  border-radius: 7px; min-height: 40px; font-size: 16px; padding-inline: 6px; cursor: pointer;
+}
+.relation-types button { font-size: 13px; }
+.relation-types button[aria-pressed="true"] { color: var(--gold); background: #c5953e22; border-color: var(--brass); }
+.relations p { font-size: 12px; line-height: 1.7; color: var(--text-dim); margin: 10px 0 14px; }
+.relations h4 { margin: 14px 0 4px; color: var(--gold); }
+.relation-group, .relation-edge { display: grid; align-items: center; gap: 4px; }
+.relation-group { grid-template-columns: 30% 1fr; border-bottom: 1px solid #ffffff19; }
+.relation-edge { grid-template-columns: 1fr 44%; --link: #dac9a7; }
+.relation-edge:is([data-kind="疑い"],[data-kind="黒申告"]) { --link: #ffadae; }
+.relation-edge:is([data-kind="擁護"],[data-kind="白申告"]) { --link: #a0dafa; }
+.relation-edge > :first-child {
+  position: relative; text-align: center; color: var(--link); background: none;
+  font-size: 12px; padding: 0 0 8px; border: 0; min-height: 43px; display: grid; align-items: center;
+}
+.relation-edge > button:first-child { cursor: pointer; }
+.relation-edge > :first-child::before, .relation-edge > :first-child::after {
+  content: ""; position: absolute; right: 4px; bottom: 10px; left: 4px; height: 1px; background: currentColor;
+}
+.relation-edge > :first-child::after { left: auto; width: 7px; height: 7px; clip-path: polygon(0 0,100% 50%,0 100%); bottom: 7px; }
+.relation-person {
+  display: flex; gap: 6px; align-items: center; padding: 4px 1px; text-align: left; cursor: pointer; color: var(--text);
+  font-size: 13px; overflow-wrap: anywhere; min-height: 50px; background: transparent; border: none;
+}
+.relation-person[data-focus="true"] { color: var(--gold); font-weight: 600; }
+.relation-person .portrait { width: 28px; border: 1px solid var(--brass); }
+.relation-person:hover, .relation-edge > button:first-child:hover { background: #ffffff0d; }

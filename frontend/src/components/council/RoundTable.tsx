@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ROLE_LABELS, type GameView } from "../../api/types";
+import { deathBadge, deathLabel, noteKey, readNote } from "./records";
 import { Portrait } from "./Portrait";
 import { seating, speechLayout } from "./seating";
 
@@ -7,6 +8,7 @@ interface Props {
   view: GameView;
   onInspect: (id: string) => void;
   onMessage: (id: string) => void;
+  localMarks?: Record<string, string>;
   children: ReactNode;
 }
 
@@ -36,7 +38,7 @@ function useSpeech(view: GameView) {
   return messages[index];
 }
 
-export function RoundTable({ view, onInspect, onMessage, children }: Props) {
+export function RoundTable({ view, onInspect, onMessage, children, localMarks }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 900, height: 520 });
   useLayoutEffect(() => {
@@ -54,6 +56,10 @@ export function RoundTable({ view, onInspect, onMessage, children }: Props) {
   const players = [...view.players].sort((a, b) =>
     Number(b.player_id === view.your_player_id) - Number(a.player_id === view.your_player_id),
   );
+  const marks = useMemo(() => Object.fromEntries(view.players.map(({ player_id }) => {
+    const key = noteKey(view, player_id);
+    return [player_id, localMarks?.[key] ?? readNote(key).mark];
+  })), [view, localMarks]);
   const latest = useSpeech(view);
   const speaker = latest
     ? players.findIndex((p) => p.player_id === latest.author_id) : -1;
@@ -76,16 +82,21 @@ export function RoundTable({ view, onInspect, onMessage, children }: Props) {
               <button
                 type="button" key={id} className="seat"
                 aria-label={`${name}${me ? "（あなた）" : ""}・${alive ? "生存" : "死亡"}の詳細`}
+                title={[name, deathLabel(player), marks[id]].filter(Boolean).join(" ・ ")}
+                data-toward={x < 0 ? "left" : "right"} data-upper={y < 0} data-axis={Math.abs(x) < rx * .3} data-executed={player.death_cause === "executed"}
                 data-alive={alive} data-me={me} data-speaking={speaker === i}
-                style={{ left: x, top: y, width: diameter, height: diameter }}
+                style={{ left: x, top: y, width: diameter, height: diameter }} data-small={diameter < 53}
                 onClick={() => onInspect(id)}
               >
                 <Portrait playerId={id} className="seat-face" />
                 <span className="seat-name">{name}</span>
-                {!alive ? <span className="seat-status">†</span>
+                {!alive ? <span className="seat-status" aria-label={deathLabel(player)}>{deathBadge(player)}</span>
                   : typing ? <span className="seat-status typing">•••</span>
                   : role ? <span className="seat-status" title={ROLE_LABELS[role] + "CO"}>{ROLE_LABELS[role][0]}CO</span>
                   : null}
+                {marks[id] && <span className="seat-mark" data-mark={marks[id]} aria-label={"自分用の印・" + marks[id]}>
+                  {marks[id] === "白寄り" ? "○" : marks[id] === "黒寄り" ? "●" : "!"}
+                </span>}
               </button>
             );
           })}

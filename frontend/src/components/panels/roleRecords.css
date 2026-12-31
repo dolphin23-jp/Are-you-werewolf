@@ -1,0 +1,86 @@
+.role-panel {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.night-role {
+  border-left: 3px solid var(--gold);
+  padding-left: 12px;
+}
+
+.night-role h3, .night-record h4 {
+  color: var(--gold);
+  font: 600 18px var(--mincho);
+  margin: 0 0 5px;
+}
+
+.night-role p, .night-privacy, .night-talk p { margin: 0; }
+.night-privacy, .night-record small { color: var(--text-dim); font-size: 13px; }
+
+.night-record {
+  min-width: 0;
+  background: #090f1b94;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.night-record h4 {
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.night-record dl {
+  margin: 8px 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+}
+
+.night-record dl:empty { display: none; }
+.night-record dt, .night-note > span { color: #bccbe3; font-size: 13px; }
+.night-record dd { margin: 0; }
+.night-black, .night-white { margin-left: 6px; display: inline-block; }
+.night-black { color: #ffb2aa; }
+.night-white { color: #baeadb; }
+
+.night-talk { border-top: 1px solid var(--border); }
+.night-talk summary { color: var(--gold); padding: 9px 0; cursor: pointer; }
+.night-talk summary:focus-visible { outline: 2px solid var(--gold); }
+.night-talk ol { list-style: none; margin: 0 0 10px; padding: 0; }
+.night-talk li { background: #94b9ff0e; border-radius: 6px; margin: 4px 0; padding: 6px 9px; }
+.night-talk strong { color: #dfccff; margin-right: 10px; }
+.night-talk p { white-space: pre-wrap; }
+.night-talk blockquote {
+  border-left: 2px solid var(--brass);
+  color: var(--text-dim);
+  margin: 3px 0;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.night-note { display: grid; gap: 4px; }
+.night-note textarea {
+  border: 1px solid #8490a76e;
+  color: var(--text);
+  background: #101b2b;
+  border-radius: 7px;
+  padding: 8px;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+}
+
+.night-note textarea::placeholder { color: #adb6c8; }
+@media (max-width: 480px) {
+  .night-note textarea { font-size: 16px; }
+  .night-record dl { gap: 6px 8px; }
+}

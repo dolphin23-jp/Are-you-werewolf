@@ -38,6 +38,7 @@ export interface ChatMessage {
   content: string;
   channel: ChatChannel;
   day: number;
+  phase?: Phase | null;
   reply_to: string | null;
   quote: string | null;
   references?: string[];
@@ -133,6 +134,18 @@ export interface VoteRecordEntry {
   round: number;
 }
 
+export interface GuardRecord {
+  hunter_id: string;
+  target_id: string;
+  day: number;
+}
+
+export interface PackTarget {
+  wolf_id: string;
+  target_id: string;
+  day: number;
+}
+
 export interface GameView {
   mock_mode?: "history";
   mock_seed?: number;
@@ -141,6 +154,8 @@ export interface GameView {
   session_id: string;
   phase: Phase;
   day: number;
+  /** Night zero precedes the first discussion. Null until the first dawn. */
+  last_resolved_night?: number | null;
   vote_round: number;
   /** In a runoff, the only players who may be voted for. Empty in an
    * ordinary round, meaning anyone alive is eligible. */
@@ -166,6 +181,10 @@ export interface GameView {
   ai_cost_usd: number | null;
   your_divine_results: DivineResult[];
   your_medium_results: MediumResult[];
+  your_guard_records?: GuardRecord[];
+  /** Last suggestion per pack member and night, distinct from the actual target. */
+  your_pack_candidates?: PackTarget[];
+  your_pack_attacks?: PackTarget[];
   co_declarations: CoDeclarationRecord[];
   freemason_partner_claims: FreemasonPartnerClaim[];
   public_result_claims?: PublicResultClaimRecord[];
@@ -204,22 +223,21 @@ export interface DebugView {
   session_id: string;
   phase: Phase;
   day: number;
+  /** Night zero precedes the first discussion. Null until the first dawn. */
+  last_resolved_night?: number | null;
   vote_round: number;
   runoff_candidates: string[];
   players: DebugPlayer[];
   chat_log: ChatMessage[];
   divine_records: DivineResult[];
   medium_records: MediumResult[];
-  guard_records: { hunter_id: string; target_id: string; day: number }[];
-  attack_records: {
-    wolf_id: string;
-    target_id: string;
-    day: number;
-    succeeded: boolean;
-  }[];
+  guard_records: GuardRecord[];
+  pack_candidates?: PackTarget[];
+  attack_records: (PackTarget & { succeeded: boolean })[];
   vote_records: VoteRecordEntry[];
   death_records: { player_id: string; cause: DeathCause; day: number }[];
   co_declarations: CoDeclarationRecord[];
+  freemason_partner_claims?: FreemasonPartnerClaim[];
   speech_events?: SpeechEventRecord[];
   winner: Team | null;
   victory_reason: string;

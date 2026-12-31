@@ -61,6 +61,7 @@ class ChatMessage:
     reply_to: str | None = None
     quote: str | None = None
     references: list[str] = field(default_factory=list)
+    phase: Phase | None = None
 
 
 @dataclass
@@ -198,6 +199,12 @@ class GameState:
     # rarely converges and burns through max_vote_rounds into a false draw.
     runoff_candidates: list[str] = field(default_factory=list)
 
+    # Night N ends at the dawn of day N+1. A game can end either on a
+    # ballot or at dawn, including on a night with no deaths.
+    last_resolved_night: int | None = None
+    # Latest explicit suggestion per (night, author), retained after dawn.
+    pack_candidates: dict[tuple[int, str], str] = field(default_factory=dict)
+
     # -- derived public-claim views (see app/engine/speech_events.py) --
 
     @property
@@ -297,6 +304,12 @@ class GameState:
     def alive_by_team(self, team: Team) -> list[PlayerState]:
         return [p for p in self.alive_players() if p.team == team]
 
+    def _pack_suggestions(self) -> list[dict[str, str | int]]:
+        return [
+            {"day": day, "wolf_id": author, "target_id": target}
+            for (day, author), target in self.pack_candidates.items()
+        ]
+
     def get_player_view(self, viewer_id: str) -> dict[str, Any]:
         """Per-viewer filtered view: wolves see wolves, freemasons see their
         partner, everyone else only sees public information."""
@@ -335,13 +348,19 @@ class GameState:
             if viewer.role == RoleName.FREEMASON:
                 private_chat += [m for m in self.chat_log if m.channel == ChatChannel.FREEMASON]
 
-        my_divine = [r for r in self.divine_records if viewer and r.seer_id == viewer_id]
-        my_medium = [r for r in self.medium_records if viewer and r.medium_id == viewer_id]
+        role = viewer.role if viewer else None
+        my_divine = [
+            r for r in self.divine_records if role == RoleName.SEER and r.seer_id == viewer_id
+        ]
+        my_medium = [
+            r for r in self.medium_records if role == RoleName.MEDIUM and r.medium_id == viewer_id
+        ]
 
         return {
             "session_id": self.session_id,
             "phase": self.phase,
             "day": self.day,
+            "last_resolved_night": self.last_resolved_night,
             "vote_round": self.vote_round,
             "runoff_candidates": list(self.runoff_candidates),
             "your_player_id": viewer_id,
@@ -356,6 +375,19 @@ class GameState:
             ],
             "your_divine_results": [_divine_dict(r) for r in my_divine],
             "your_medium_results": [_medium_dict(r) for r in my_medium],
+            # Only resolved actions. The pack knows where it struck, never
+            # whether a guard, a curse or a fox decided the outcome.
+            "your_guard_records": [
+                {"hunter_id": r.hunter_id, "target_id": r.target_id, "day": r.day}
+                for r in self.guard_records
+                if role == RoleName.HUNTER and r.hunter_id == viewer_id
+            ],
+            "your_pack_candidates": self._pack_suggestions() if role == RoleName.WEREWOLF else [],
+            "your_pack_attacks": [
+                {"wolf_id": r.wolf_id, "target_id": r.target_id, "day": r.day}
+                for r in self.attack_records
+                if role == RoleName.WEREWOLF
+            ],
             "co_declarations": [
                 {
                     "player_id": c.player_id,
@@ -411,6 +443,7 @@ class GameState:
             "session_id": self.session_id,
             "phase": self.phase,
             "day": self.day,
+            "last_resolved_night": self.last_resolved_night,
             "vote_round": self.vote_round,
             "runoff_candidates": list(self.runoff_candidates),
             "players": [
@@ -438,6 +471,7 @@ class GameState:
                 {"hunter_id": r.hunter_id, "target_id": r.target_id, "day": r.day}
                 for r in self.guard_records
             ],
+            "pack_candidates": self._pack_suggestions(),
             "attack_records": [
                 {
                     "wolf_id": r.wolf_id,
@@ -502,6 +536,7 @@ def _chat_dict(m: ChatMessage) -> dict[str, Any]:
         "content": m.content,
         "channel": m.channel,
         "day": m.day,
+        "phase": m.phase,
         "reply_to": m.reply_to,
         "quote": m.quote,
         "references": list(m.references),

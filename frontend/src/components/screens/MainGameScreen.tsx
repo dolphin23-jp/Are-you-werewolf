@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { endDiscussion, startDiscussion, startNight } from "../../api/client";
 import { PHASE_LABELS, type GameView } from "../../api/types";
 import { AiBudgetNotice } from "../common/AiBudgetNotice";
+import { Morning } from "../council/Morning";
+import { Relationships } from "../council/Relationships";
+import { displayDay as dayNumber } from "../council/publicDay";
 import { RoundTable } from "../council/RoundTable";
 import { PlayerDetails } from "../council/PlayerDetails";
 import { Sheet } from "../council/Sheet";
@@ -14,7 +17,7 @@ import { DebugPanel } from "../panels/DebugPanel";
 import { GameOverScreen } from "./GameOverScreen";
 import { useGameStore } from "../../state/gameStore";
 
-type Overlay = "tally" | "journal" | "role" | "advance" | { player: string };
+type Overlay = "tally" | "morning" | "role" | "advance" | { player: string };
 
 function announcement(view: GameView) {
   const morning = view.phase === "dawn";
@@ -50,7 +53,7 @@ function Icon({ book = false }: { book?: boolean }) {
   return <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
     strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
     {book ? <path d="M12 6Q8 3 2 4V19Q8 18 12 21Q16 18 22 19V4Q16 3 12 6V21" />
-      : <><rect x="5" y="2" width="14" height="20" rx="2" /><path d="M12 7L15 12L12 17L9 12Z" /></>}
+      : <path d="M11 2a10 10 0 1 0 11 12A9 9 0 0 1 11 2ZM18 1v7m-3.5-3.5h7"/>}
   </svg>;
 }
 
@@ -66,6 +69,10 @@ export function MainGameScreen() {
   const setSpeaker = useGameStore((s) => s.setSelectedSpeakerId);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [journal, setJournal] = useState(() =>
+    typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1050px) and (min-height: 600px)").matches);
+  const [largeBook, setLargeBook] = useState(false);
+  const [marks, setMarks] = useState<Record<string, string>>({});
   const [focusMessage, setFocusMessage] = useState<{ id: string }>();
   const [selection, setSelection] = useState<{ id: string; turn: string }>();
   const turn = [sessionId, view?.day, view?.phase, view?.vote_round].join(":");
@@ -73,6 +80,9 @@ export function MainGameScreen() {
   useEffect(() => {
     setOverlay(null);
     setExpanded(false);
+    setLargeBook(false);
+    if (typeof window.matchMedia === "function" &&
+        window.matchMedia("(max-width: 989px), (max-height: 569px)").matches) setJournal(false);
   }, [turn]);
 
   if (!view || !sessionId) {
@@ -103,23 +113,26 @@ export function MainGameScreen() {
   const { phase, day } = view;
   const spectating = import.meta.env.MODE === "pages" &&
     view.players.some((p) => p.player_id === view.your_player_id && !p.alive);
-  // The engine increments the day at the start of discussion, after dawn.
-  const displayDay = phase === "dawn" ? day + 1 : day;
+  const displayDay = dayNumber(view);
+  const morning = <Morning view={view} onInspect={inspect} onMessage={openMessage} />;
 
   return (
-    <main className="council" data-phase={phase} onPointerMove={(event) => {
+    <main className="council" data-phase={phase} data-journal={journal} data-large-book={largeBook} onPointerMove={(event) => {
       if (event.pointerType !== "mouse") return;
       const style = event.currentTarget.style;
       style.setProperty("--pan-x", `${(0.5 - event.clientX / window.innerWidth) * 18}px`);
       style.setProperty("--pan-y", `${(0.5 - event.clientY / window.innerHeight) * 10}px`);
     }} onKeyDown={(event) => {
-      if (event.key === "Escape" && !overlay) setExpanded(false);
+      if (event.key === "Escape" && !overlay) {
+        if (expanded) setExpanded(false);
+        else setJournal(false);
+      }
     }}>
       <div className="hall-art" aria-hidden="true" />
       <header className="council-top">
         <div className="top-group">
-          <button type="button" className="tool" onClick={() => setOverlay("role")}><Icon />役職</button>
-          <button type="button" className="tool" onClick={() => setOverlay("journal")}><Icon book />手帳</button>
+          <button type="button" className="tool" onClick={() => setOverlay("role")}><Icon />夜の記録</button>
+          <button type="button" className="tool" aria-expanded={journal} aria-controls="handbook" onClick={() => { setJournal(!journal); setLargeBook(false); }}><Icon book />手帳</button>
         </div>
         <div className="phase-info">
           <h1>{displayDay === 0 ? "初日" : `${displayDay}日目`}<span>✦</span>{PHASE_LABELS[phase]}</h1>
@@ -140,7 +153,7 @@ export function MainGameScreen() {
         <AiBudgetNotice exhausted={view.ai_budget_exhausted} costUsd={view.ai_cost_usd} />
         {error && <p className="error-text" role="alert">{error}</p>}
       </div>
-      <RoundTable key={turn} view={view} onInspect={inspect} onMessage={openMessage}>
+      <RoundTable localMarks={marks} key={turn} view={view} onInspect={inspect} onMessage={openMessage}>
         <NightActionPanel selection={selected} />
         <VotePanel selection={selected} />
         {(phase === "dawn" || phase === "vote_result") &&
@@ -150,25 +163,42 @@ export function MainGameScreen() {
               onClick={() => void runAction(phase === "dawn" ? startDiscussion : startNight)}>
               {busy ? "進行中…" : phase === "dawn" ? "議論を始める" : "夜へ進む"}
             </button>
+            {phase === "dawn" && <button type="button" className="tally-link"
+              onClick={() => setOverlay("morning")}>朝のまとめ・夜の記録</button>}
             {phase === "vote_result" && <button type="button" className="tally-link"
               onClick={() => { setOverlay("tally"); }}>投票の内訳を見る</button>}
           </div>}
         {phase === "discussion" && <p className="waiting-text">発言を待っています…</p>}
       </RoundTable>
+      {journal && <aside id="handbook" className="handbook" aria-label="推理手帳">
+        <div className="handbook-head">
+          <h2><Icon book />推理手帳</h2>
+          <button type="button" className="resize-book" aria-pressed={largeBook}
+            onClick={() => setLargeBook(open => !open)}>{largeBook ? "縮小" : "拡大"}</button>
+          {displayDay > 0 && <button type="button" onClick={() => setOverlay("morning")}>朝のまとめ</button>}
+          <button type="button" aria-label="手帳を閉じる" onClick={() => setJournal(false)}>×</button>
+        </div>
+        <div className="handbook-body">
+          <COPanel onMessage={openMessage} onInspect={inspect} relationships={
+            <Relationships view={view} onInspect={inspect} onMessage={openMessage} />
+          } />
+          {import.meta.env.DEV && <details className="spectator"><summary>観戦・デバッグ（ネタバレあり）</summary><DebugPanel /></details>}
+        </div>
+      </aside>}
       {expanded && <div className="chat-shade" onClick={() => setExpanded(false)} />}
       <div className="chat-anchor">
         <ChatPanel expanded={expanded} onExpand={setExpanded} focusMessage={focusMessage} onInspect={inspect} />
       </div>
-      {overlay && <Sheet title={
+      {overlay && <Sheet key={typeof overlay === "string" ? overlay : overlay.player} title={
         overlay === "tally" ? `${day}日目の投票結果` :
-        overlay === "journal" ? "推理手帳" : overlay === "role" ? "自分の役職" :
+        overlay === "morning" ? "朝のまとめ" : overlay === "role" ? "あなたの役職・夜の記録" :
           overlay === "advance" ? "議論を終了しますか？" : "参加者の記録"
       } onDismiss={() => setOverlay(null)}>
         {overlay === "tally" && <VoteBreakdown view={view} />}
         {overlay === "role" && <RolePanel />}
-        {overlay === "journal" && <>
-          <COPanel onMessage={openMessage} />
-          <details className="spectator"><summary>観戦・デバッグ（ネタバレあり）</summary><DebugPanel /></details>
+        {overlay === "morning" && <>
+          {morning}
+          <button type="button" className="btn personal-night" onClick={() => setOverlay("role")}>自分の夜の記録を見る ›</button>
         </>}
         {overlay === "advance" && phase === "discussion" && <>
           <p>投票に進むと、今日の議論には戻れません。</p>
@@ -178,7 +208,7 @@ export function MainGameScreen() {
             <button className="btn btn--primary" disabled={busy} onClick={() => void runAction(endDiscussion)}>投票へ進む</button>
           </div>
         </>}
-        {typeof overlay === "object" && <PlayerDetails playerId={overlay.player} onFilter={(id) => {
+        {typeof overlay === "object" && <PlayerDetails playerId={overlay.player} onMessage={openMessage} onMark={(key, mark) => setMarks(old => ({ ...old, [key]: mark }))} onFilter={(id) => {
           setSpeaker(id);
           setExpanded(true);
           setOverlay(null);

@@ -1,3 +1,5 @@
+import { Replay } from "./Replay";
+import { deathLabel } from "../council/records";
 import { ROLE_LABELS, type DebugView, type GameView } from "../../api/types";
 import { downloadTranscript, getDebugView } from "../../api/client";
 import { useGameStore } from "../../state/gameStore";
@@ -120,6 +122,7 @@ export function GameOverScreen() {
     <div className="screen screen--game-over">
       <h1>{resultLabel}</h1>
       <p className="lead">{view.victory_reason}</p>
+      <Replay key={view.session_id} view={view} />
 
       {view.phase === "game_over" && view.mock_mode === "history" && <DecisionReview view={view} />}
 
@@ -132,7 +135,7 @@ export function GameOverScreen() {
           {debug.players.map((p) => (
             <li key={p.player_id}>
               <strong>{p.name}</strong>: {ROLE_LABELS[p.role]}
-              {!p.alive && `(${p.death_cause ?? "死亡"})`}
+              {!p.alive && `(${deathLabel(p, true)})`}
             </li>
           ))}
         </ul>
