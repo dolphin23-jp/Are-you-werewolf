@@ -57,8 +57,8 @@ def reasoning_note(seat: BeliefEngine, target: str, action: str) -> str:
             f"（余裕{outlook.margin:+}）"
         )
         if action == "vote":
-            if outlook.peace and 0 < outlook.fox_weight < 1:
-                notes.append("昨夜の平和は狐噛みと護衛成功の両方を考慮")
+            if detail := outlook.fox_note():
+                notes.append(detail)
             notes.append(f"狐生存の重み{outlook.fox_weight:.1%}")
             risk = seat.fox_risk.get(target)
             if risk:

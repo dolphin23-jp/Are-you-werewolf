@@ -11,6 +11,7 @@ from app.ai.board_history import discussion, history
 from app.ai.board_signals import cut_signals, proposals, signals
 from app.ai.board_weights import CUT_LOGIT, WOLF_LOGITS
 from app.ai.execution_plan import Plan
+from app.ai.fox_history import Execution, fox_history
 from app.ai.fox_risk import covered_survivors, linked_blacks, peace_signal, recent_peace
 from app.ai.progression_counts import BOARDS, FIRST_CUT
 from app.ai.reasoning.belief.state import PlayerBeliefState, tiebreak
@@ -46,6 +47,37 @@ class Outlook:
     scenarios: tuple[Scenario, ...] = ()
     peace: bool = False
     coverage: tuple[tuple[str, float], ...] = ()
+    fox_executions: tuple[Execution, ...] = ()
+    fox_bite_weight: float | None = None
+
+    @property
+    def hold_for_fox(self) -> bool:
+        if self.wolves != 1 or not self.fox:
+            return False
+        # A guard-favoured peace is weak evidence for holding a reported
+        # black. Require a majority for the *joint* danger before using it
+        # to narrow the ballot. Direct LW claims and confirmed lines have
+        # separate checks in village_plan.
+        if self.fox_bite_weight is not None and self.fox_bite_weight < 0.5:
+            return sum(x.weight for x in self.scenarios if x.wolves == 1 and x.fox) >= 0.5
+        return True
+
+    def fox_note(self) -> str:
+        """Private guidance and post-game review, never public speech."""
+        parts = []
+        if self.fox_bite_weight is not None:
+            parts.append(
+                f"平和の内訳は護衛成功{1 - self.fox_bite_weight:.1%}、"
+                f"狐噛み{self.fox_bite_weight:.1%}"
+            )
+        if self.fox_executions:
+            top = max(self.fox_executions, key=lambda x: x.weight)
+            if top.weight > 0:
+                total = sum(x.weight for x in self.fox_executions)
+                parts.append(
+                    f"狐を処刑済みの重み{total:.1%}（うち{top.day}日目の処刑が{top.weight:.1%}）"
+                )
+        return "。".join(parts)
 
     @property
     def margin(self) -> int:
@@ -74,14 +106,21 @@ def estimate(
         1.3 * (traits.risk_aversion - 1) + max(0, min(1, fox_signal)) * traits.evidence_weight
     )
     peace = recent_peace(state)
+    # A mandatory attack with no victim requires a living hunter in every
+    # fox-dead story, including the allocation to individual executions.
+    guard = Hypothesis(claims=(RoleCountAmong(alive, R.HUNTER, 1, 1),))
+    dead_world = guard if peace else Hypothesis()
+    past = fox_history(state, solver, belief, dead_world)
+    fox_bias += past.survival_adjustment
     # The historical counts already include typical early divinations. Revisit
     # coverage when interpreting a peace or comparing the last two ropes.
     coverage = covered_survivors(state, solver) if peace or n <= 6 else {}
     uncovered = 1 - sum(coverage.values()) / n
-    if n <= 6:
-        fox_bias += log(uncovered)
-    if peace:
-        fox_bias += peace_signal(state, solver) * uncovered
+    # Early reports sample a small part of the roster. Increase their
+    # weight as the pool of possible deaths approaches the survivor pool.
+    fox_bias += min(1.0, (len(state.players) - n) / n) * log(uncovered)
+    bonus = peace_signal(state, solver) if peace else 0.0
+    fox_bias += bonus
     worlds = []
     for (w, f, c), count in zip(product((1, 2, 3), (0, 1), (0, 1)), BOARDS[n], strict=True):
         if 2 * w >= n:
@@ -93,10 +132,8 @@ def estimate(
                 RoleCountAmong(alive, R.MADMAN, c, c),
             )
         )
-        # A mandatory attack with no victim requires a guard if no fox
-        # remains. Keep that constraint when testing individual placements.
         if peace and not f:
-            h &= Hypothesis(claims=(RoleCountAmong(alive, R.HUNTER, 1, 1),))
+            h &= dead_world
         if not solver.is_possible(h):
             continue
         penalty = max(0, sum(black.values()) - (3 - w))
@@ -108,6 +145,12 @@ def estimate(
         return None
     total = sum(x[0] for x in worlds)
     fox = sum(x[0] for x in worlds if x[2]) / total
+    # Fox survival and last night's attack are distinct. In the live
+    # branch exp(bonus) is the ratio (guard + bite) / guard.
+    bite = None
+    if peace:
+        both = guard & Hypothesis(claims=(RoleCountAmong(alive, R.FOX, 1, 1),))
+        bite = fox * (1 - exp(-bonus)) if solver.is_possible(both) else fox
     # Marginalise over the unknown madman. A single modal deal can favour
     # a wolf count merely because its madman distribution is less split.
     candidates = [x for x in worlds if x[2] == int(fox >= 0.5)]
@@ -157,6 +200,8 @@ def estimate(
         tuple(ranked),
         peace,
         tuple(sorted(coverage.items())),
+        past.posterior(fox),
+        bite,
     )
 
 
@@ -291,6 +336,8 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
         f"【非公開の進行仮説】残{o.wolves}狼・狐{fox}・狂{o.mad}。通常{o.ropes}吊り、"
         f"余裕{o.margin:+}（最悪{o.worst:+}）。"
     ]
+    if role not in (R.WEREWOLF, R.MADMAN, R.FOX) and (detail := o.fox_note()):
+        notes.append(detail + "。")
     alternative = next((x for x in o.scenarios if x.wolves != o.wolves), None)
     if alternative and role not in (R.WEREWOLF, R.MADMAN, R.FOX):
         notes.append(
@@ -328,7 +375,9 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
         notes.append("村吊りからの飽和を避け狼を一人減らす" + candidate(R.WEREWOLF) + "。")
         if n == 6 and o.fox:
             notes.append("狐噛み・告発を交渉し、翌朝4人なら引き分けも検討。")
-    elif o.wolves == 1 and o.fox:
+    elif o.wolves == 1 and o.fox and not o.hold_for_fox:
+        notes.append("護衛成功も有力。平和だけでLWを飼わず、複数狼の内訳と比較する。")
+    elif o.hold_for_fox:
         notes.append(
             "LW濃厚位置を飼う。狐候補を先に吊る" + candidate(R.FOX) + "。"
             if n <= 6 or o.margin <= 0 or not seers

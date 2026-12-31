@@ -764,7 +764,7 @@ class BeliefEngine:
                         p for p, c in certainties.items() if c == RoleCertainty.EXCLUDED
                     ),
                     fox_possible=outlook.fox_weight > 0,
-                    one_wolf=outlook.wolves == 1 and bool(outlook.fox),
+                    one_wolf=outlook.hold_for_fox,
                     readings=self._readings,
                     pressure=can_compare and (outlook.margin <= 0 or bool(cut.targets)),
                     feasible=feasible,

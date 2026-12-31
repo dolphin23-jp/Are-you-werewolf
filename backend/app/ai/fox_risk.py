@@ -43,13 +43,16 @@ def peace_signal(state: GameState, solver: BeliefSolver) -> float:
     # Public focal points increase the chance the two choices coincide.
     certain = not solver.is_possible(Hypothesis(claims=(RoleCountAmong(alive, R.HUNTER, 0, 0),)))
     survival = 1.0 if certain else (len(alive) - 1) / (len(state.players) - 1)
-    focus = any(
-        c.player_id in alive
+    focus = {
+        c.player_id
+        for c in state.co_declarations
+        if c.player_id in alive
         and c.day <= night
         and c.claimed_role in (R.FREEMASON, R.SEER, R.MEDIUM)
-        for c in state.co_declarations
-    )
-    return log1p(1 / (survival * (3 if focus else 1)))
+    }
+    # Multiple exposed roles leave fewer unclaimed seats worth biting.
+    # The bonus saturates so that fake claims cannot eliminate a fox bite.
+    return log1p(1 / (survival * max(1, 3 * min(3, len(focus)))))
 
 
 def covered_survivors(state: GameState, solver: BeliefSolver) -> dict[str, float]:
