@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from app.ai.execution_plan import Plan, verification_plan, village_plan
+from app.ai.fox_risk import BallotRisk, compare_risks, risk_plan
 from app.ai.reasoning.belief.corrections import (
     CorrectionStatus,
     CorrectionVerdict,
@@ -172,6 +173,7 @@ class BeliefEngine:
             player_id=player_id, perspective_id=perspective.perspective_id
         )
         self.verification = Plan()
+        self.fox_risk: dict[str, BallotRisk] = {}
         self.plan = Plan()
         self._readings: dict[str, Reading] = {}
         self.review_note = ""
@@ -288,6 +290,7 @@ class BeliefEngine:
         if solver is not None:
             self._derive_solver_facts(ledger, solver)
             self._derive_vote_evidence(ledger)
+        self.fox_risk = {}
         self.link_context = None
         self.verification = Plan()
         self.plan = Plan()
@@ -768,6 +771,9 @@ class BeliefEngine:
                 )
                 if not self.plan.targets and outlook.margin <= 0:
                     self.plan = cut
+                self.fox_risk = compare_risks(board, solver, self.state, outlook)
+                if not self.plan.targets:
+                    self.plan = risk_plan(board, self.state.player_id, self.fox_risk)
             if outlook:
                 self.link_context = (outlook, solver, persuasion(board, self.state, self.traits))
         self._switch_cost = self.traits.switching_cost

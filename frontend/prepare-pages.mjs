@@ -22,7 +22,7 @@ for (const name of ["__init__.py", ...(await readdir("../backend/app/engine"))
     "solver/backend", "solver/builder"].map((file) => "ai/reasoning/" + file + ".py"),
   ...(await readdir("../backend/app/ai/reasoning/solver/rules"))
     .filter((file) => file.endsWith(".py")).map((file) => "ai/reasoning/solver/rules/" + file),
-  "ai/execution_plan.py", "ai/seer_evaluation.py", "ai/board_signals.py", "ai/village.py", "ai/reasoning/belief/utility.py"]) {
+  "ai/execution_plan.py", "ai/fox_risk.py", "ai/seer_evaluation.py", "ai/board_signals.py", "ai/village.py", "ai/reasoning/belief/utility.py"]) {
   sources["app/" + name] = await readFile("../backend/app/" + name, "utf8");
 }
 // Only the listed reasoning modules run in the browser. The server package

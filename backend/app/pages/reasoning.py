@@ -56,6 +56,17 @@ def reasoning_note(seat: BeliefEngine, target: str, action: str) -> str:
             f"残り{outlook.ropes}吊り、推定{outlook.wolves}狼・狐{outlook.fox}・狂{outlook.mad}"
             f"（余裕{outlook.margin:+}）"
         )
+        if action == "vote":
+            if outlook.peace and 0 < outlook.fox_weight < 1:
+                notes.append("昨夜の平和は狐噛みと護衛成功の両方を考慮")
+            notes.append(f"狐生存の重み{outlook.fox_weight:.1%}")
+            risk = seat.fox_risk.get(target)
+            if risk:
+                notes.append(
+                    f"投票先を吊った場合の敗北の重みは、"
+                    f"狐を残して最後の狼を吊る場合が{risk.last_wolf_with_fox:.1%}、"
+                    f"狼が生存者の半数以上になる場合が{risk.parity:.1%}"
+                )
         alternative = next((x for x in outlook.scenarios if x.wolves != outlook.wolves), None)
         if alternative:
             notes.append(f"別案は{alternative.wolves}狼・狐{alternative.fox}・狂{alternative.mad}")

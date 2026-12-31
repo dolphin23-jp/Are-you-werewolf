@@ -11,6 +11,7 @@ from app.ai.board_history import discussion, history
 from app.ai.board_signals import cut_signals, proposals, signals
 from app.ai.board_weights import CUT_LOGIT, WOLF_LOGITS
 from app.ai.execution_plan import Plan
+from app.ai.fox_risk import covered_survivors, linked_blacks, peace_signal, recent_peace
 from app.ai.progression_counts import BOARDS, FIRST_CUT
 from app.ai.reasoning.belief.state import PlayerBeliefState, tiebreak
 from app.ai.reasoning.belief.traits import CognitiveTraits
@@ -43,6 +44,8 @@ class Outlook:
     world: Hypothesis
 
     scenarios: tuple[Scenario, ...] = ()
+    peace: bool = False
+    coverage: tuple[tuple[str, float], ...] = ()
 
     @property
     def margin(self) -> int:
@@ -63,10 +66,22 @@ def estimate(
             trust = belief.source_trust.get(v.claimant_id, 0)
             strength = max(0, min(2, traits.authority_bias + trust * traits.trust_sensitivity))
             black[v.target_id] = max(black.get(v.target_id, 0), strength)
+    if n <= 6:
+        for target in linked_blacks(state):
+            black[target] = max(black.get(target, 0), 0.85)
     fox_signal = max((belief.fox_scores.get(p, 0) for p in alive), default=0)
     fox_bias = (
         1.3 * (traits.risk_aversion - 1) + max(0, min(1, fox_signal)) * traits.evidence_weight
     )
+    peace = recent_peace(state)
+    # The historical counts already include typical early divinations. Revisit
+    # coverage when interpreting a peace or comparing the last two ropes.
+    coverage = covered_survivors(state, solver) if peace or n <= 6 else {}
+    uncovered = 1 - sum(coverage.values()) / n
+    if n <= 6:
+        fox_bias += log(uncovered)
+    if peace:
+        fox_bias += peace_signal(state, solver) * uncovered
     worlds = []
     for (w, f, c), count in zip(product((1, 2, 3), (0, 1), (0, 1)), BOARDS[n], strict=True):
         if 2 * w >= n:
@@ -78,6 +93,10 @@ def estimate(
                 RoleCountAmong(alive, R.MADMAN, c, c),
             )
         )
+        # A mandatory attack with no victim requires a guard if no fox
+        # remains. Keep that constraint when testing individual placements.
+        if peace and not f:
+            h &= Hypothesis(claims=(RoleCountAmong(alive, R.HUNTER, 1, 1),))
         if not solver.is_possible(h):
             continue
         penalty = max(0, sum(black.values()) - (3 - w))
@@ -128,7 +147,16 @@ def estimate(
             ranked.append(Scenario(k, flag, mad, share * weight / masses[k], world))
     ranked.sort(key=lambda x: x.weight, reverse=True)
     return Outlook(
-        w, f, c, fox, ropes, ropes - max(x[1] + x[2] + x[3] for x in worlds), h, tuple(ranked)
+        w,
+        f,
+        c,
+        fox,
+        ropes,
+        ropes - max(x[1] + x[2] + x[3] for x in worlds),
+        h,
+        tuple(ranked),
+        peace,
+        tuple(sorted(coverage.items())),
     )
 
 
