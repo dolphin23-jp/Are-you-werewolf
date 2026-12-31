@@ -60,7 +60,7 @@ export function WelcomeScreen() {
             ))}
           </div>
           <p>{mode === "history"
-            ? "過去ログの発言例を使ってAIが議論します。対戦後は投票先や夜の行動を選んだ理由を確認できます。"
+            ? "実戦の会話傾向をもとに、AIがそれぞれの口調で議論します。対戦後に投票や夜の行動の理由を確認できます。"
             : "ルールに沿って行動する16人のAIと対戦します。"}</p>
           {mode === "history" && (
             <label className="field">

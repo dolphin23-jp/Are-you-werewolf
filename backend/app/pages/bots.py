@@ -170,11 +170,19 @@ class Bots:
             if not debut:
                 return False
             partner = self._allies(pid)[0]
-            text = "共有者CO。" + (
-                self.book.pick(self, "partner", partner)
-                if self.book
-                else f"相方は{self._name(partner)}です。"
-            )
+            if self.book and any(
+                pair.claimant_id == partner and pair.partner_id == pid
+                for pair in state.freemason_partner_claims
+            ):
+                text = self.book.say(self, pid, "confirm", partner)
+            elif self.book and self.book.rng.random() < 0.6:
+                text = self.book.say(self, pid, "first_shared", partner)
+            else:
+                text = "共有者CO。" + (
+                    self.book.pick(self, "partner", partner)
+                    if self.book
+                    else f"相方は{self._name(partner)}です。"
+                )
             source = self.game.chat(pid, text)
             self.game.co(pid, claim, source)
             self.game.claim_freemason_partner(pid, partner, source)
@@ -208,6 +216,7 @@ class Bots:
             prefix = self.book.pick(self, "seer_co") if debut and claim == Role.SEER else ""
             topic = f"{claim.value}_{'black' if black else 'white'}"
             text = prefix + self.book.pick(self, topic, target)
+            text += self.book.report_comment(self, pid, target, black, claim)
         elif claim == Role.SEER:
             text = ("占い師CO。" if debut else "") + f"昨夜の占いは{name}、結果は{color}。"
             if black:
@@ -287,6 +296,8 @@ class Bots:
         verdicts = [r for r in state.public_result_claims if r.target_id == target]
         ballots = [v for v in state.vote_records if v.voter_id == target and v.day == state.day - 1]
         reply = reply or self._reply(pid)
+        if not reply and self.book:
+            reply = self.book.respond_to_call(self, pid)
         custom = self._custom_line(pid, target, reply)
         if custom is not None:
             text = custom

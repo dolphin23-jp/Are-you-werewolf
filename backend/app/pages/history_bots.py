@@ -50,7 +50,7 @@ class _Evidence:
 class HistoryBots(Bots):
     def __init__(self, game: GameController, seed: int | None = None):
         super().__init__(game, seed)
-        self.book = PhraseBook()
+        self.book = PhraseBook(seed)
         self.choice_seed = seed if seed is not None else self.rng.getrandbits(64)
         self.declared_votes: dict[str, str] = {}
         self._events_at_declaration: dict[str, int] = {}
@@ -68,14 +68,12 @@ class HistoryBots(Bots):
     def speak(self, player_id: str, reply: ChatMessage | None = None) -> None:
         # The internal target of a question is not a public promise to vote.
         before = len(self.state.chat_log)
-        start = len(self.book.sources) if self.book else 0
         super().speak(player_id, reply)
         target = self.plans.get(player_id)
         if not target or len(self.state.chat_log) == before:
             return
         spoken = self.state.chat_log[-1]
-        sources = self.book.sources[start:] if self.book else []
-        if any(item["topic"] == "vote" for item in sources) or re.search(
+        if (self.book and self.book.proposals.get(spoken.message_id) == target) or re.search(
             re.escape(self._name(target)) + r"(?:さん)?(?:に投票(?:する|します)|に入れる|を吊る)",
             spoken.content,
         ):

@@ -347,6 +347,7 @@ class _Session:
                     provider="browser-history",
                     mock_decisions=self.bots.decisions,
                     mock_sources=self.bots.book.sources,
+                    mock_patterns=self.bots.book.patterns,
                 )
             return log
         if state.phase == Phase.GAME_OVER:
