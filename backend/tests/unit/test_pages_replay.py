@@ -11,6 +11,7 @@ from app.pages.session import _Session
 def _table(seed: int = 2) -> _Session:
     table = _Session("ミナト", seed, "history")
     table.dispatch("start", {})
+    table.dispatch("resolve-night", {})
     table.dispatch("start-discussion", {})
     table.dispatch("discussion-control", {"action": "pause"})
     return table
@@ -77,6 +78,7 @@ def test_spectator_advance_preserves_remaining_speeches_and_ballots() -> None:
 def test_first_ballot_does_not_inherit_yesterdays_runoff() -> None:
     table = _Session("ミナト", 2, "history")
     table.dispatch("start", {})
+    table.dispatch("resolve-night", {})
     table.game.state.vote_round = 3
     table.game.state.runoff_candidates = ["p2", "p5"]
     table.dispatch("start-discussion", {})
@@ -108,5 +110,9 @@ def test_pack_feedback_and_retraction_are_private_and_expire() -> None:
     while state.phase in (Phase.VOTING, Phase.RUNOFF):
         table.dispatch("vote", {"target_id": state.votable_ids("p0")[0]})
     table.dispatch("start-night", {})
+    assert bots.pack_target == "p4"
+    assert state.pending_attack is None
+    assert not any(m["action"] == "attack" for m in bots.decisions)
+    table.dispatch("resolve-night", {})
     assert bots.pack_target is None
     assert any(m["action"] == "attack" for m in bots.decisions)

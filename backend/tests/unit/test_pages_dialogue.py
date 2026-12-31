@@ -1,6 +1,5 @@
 """Regression scenarios for the local historical dialogue mode."""
 
-from app.engine.roles import RoleName
 from app.engine.state import ChatMessage, VoteRecord
 from app.pages.session import _Session
 
@@ -8,8 +7,7 @@ from app.pages.session import _Session
 def _table(seed: int = 42, name: str = "ミナト") -> _Session:
     game = _Session(name, seed, "history")
     game.dispatch("start", {})
-    if game.human.role == RoleName.SEER:
-        game.dispatch("resolve-night", {})
+    game.dispatch("resolve-night", {})
     game.dispatch("start-discussion", {})
     game.dispatch("discussion-control", {"action": "pause"})
     for _ in range(5):

@@ -13,6 +13,7 @@ interface ChatPanelProps {
   expanded?: boolean;
   onExpand?: (open: boolean) => void;
   focusMessage?: { id: string };
+  privateRequest?: { turn: string; target?: string };
   onInspect?: (id: string) => void;
 }
 
@@ -64,7 +65,7 @@ export function ChatPanel(props: ChatPanelProps) {
     {...props} view={view} sessionId={sessionId} />;
 }
 
-function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage, onInspect }:
+function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage, privateRequest, onInspect }:
   ChatPanelProps & { view: GameView; sessionId: string }) {
   const names = useGameStore((s) => s.playerNames);
   const playerNames: Record<string, string> = Object.fromEntries(
@@ -76,6 +77,10 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
   const setSelectedSpeakerId = useGameStore((s) => s.setSelectedSpeakerId);
 
   const [tab, setTab] = useState<ChatChannel>("public");
+  // Do not leave the compact composer in private mode after a night conference.
+  useLayoutEffect(() => {
+    if (view.phase === "discussion") setTab("public");
+  }, [view.phase]);
   const [selectedDay, setSelectedDay] = useState<number | "all">("all");
   const [keyword, setKeyword] = useState("");
   const [onlySaved, setOnlySaved] = useState(false);
@@ -95,9 +100,11 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
   const [focusComposer, setFocusComposer] = useState(false);
   // A jump from a private conversation to a public speech bubble must never
   // carry either the text or a private quote into the public composer.
+  const [keptDraft, setKeptDraft] = useState<string>();
   const [drafts, setDrafts] = useState<Partial<Record<ChatChannel, typeof EMPTY_DRAFT>>>({});
   const { text: draft, replies: replyingTo } = drafts[tab] ?? EMPTY_DRAFT;
   const updateDraft = (changes: Partial<typeof EMPTY_DRAFT>) => {
+    if (tab === "wolf") setKeptDraft(undefined);
     setDrafts((all) => ({ ...all, [tab]: { ...(all[tab] ?? EMPTY_DRAFT), ...changes } }));
   };
   const [sending, setSending] = useState(false);
@@ -244,13 +251,43 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
       });
   }, [refreshView, sessionId, setError, awaiting, view.discussion_paused, waitRemaining, waitToken]);
 
+  // Explicit requests from the night panel and the target's seat go only
+  // to the viewer's private channel. Keep each draft with its own audience.
+  const lastPrivate = useRef<typeof privateRequest>();
+  useLayoutEffect(() => {
+    if (!privateRequest || lastPrivate.current === privateRequest) return;
+    lastPrivate.current = privateRequest;
+    const pack = view.your_role === "werewolf";
+    if (!pack && view.your_role !== "freemason") return;
+    setTab(pack ? "wolf" : "freemason");
+    setSelectedSpeakerId(null);
+    setPrivateSpeaker(null);
+    setSelectedDay("all");
+    setOnlySaved(false);
+    setKeyword("");
+    setCompareOpen(false);
+    setJump(undefined);
+    followLatest.current = true;
+    setKeptDraft(undefined);
+    const target = view.players.find(p => p.player_id === privateRequest.target);
+    if (pack && target?.alive && today > 0 && target.player_id !== view.your_player_id &&
+        !view.allies.includes(target.player_id)) {
+      const proposal = "襲撃先：" + target.name;
+      if (drafts.wolf?.text || drafts.wolf?.replies.length) {
+        if (drafts.wolf.text !== proposal || drafts.wolf.replies.length) setKeptDraft(target.name);
+      } else {
+        setDrafts(previous => ({ ...previous, wolf: { text: proposal, replies: [] } }));
+      }
+    }
+  }, [drafts.wolf, privateRequest, setSelectedSpeakerId, today, view]);
+
   const isAlive = view.players.find((p) => p.player_id === view.your_player_id)?.alive ?? false;
   const canUseWolfChat = view.your_role === "werewolf";
   const canUseFreemasonChat = view.your_role === "freemason";
   const multipleChannels = canUseWolfChat || canUseFreemasonChat;
   const canSendPublic = isAlive && view.phase === "discussion";
   const canSendPrivate =
-    isAlive && (tab === "wolf" ? canUseWolfChat : tab === "freemason" ? canUseFreemasonChat : false);
+    isAlive && !view.night_resolving && (tab === "wolf" ? canUseWolfChat : tab === "freemason" ? canUseFreemasonChat : false);
   const canWrite = tab === "public" ? canSendPublic : canSendPrivate;
   const canSend = canWrite && !reviewing;
   const availableDays = Array.from(new Set([
@@ -388,7 +425,7 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
     view.discussion_progress.total > 0 &&
     view.discussion_progress.spoken >= view.discussion_progress.total;
   const notice = tab === "public" && view.mock_notice;
-  const packChoices = view.mock_mode === "history" && tab === "wolf" && canSend
+  const packChoices = today > 0 && tab === "wolf" && canSend
     ? view.players.filter((p) => p.alive && p.player_id !== view.your_player_id && !view.allies.includes(p.player_id))
     : [];
   const channel = CHANNEL_NAMES[tab];
@@ -526,6 +563,10 @@ function SessionChat({ view, sessionId, expanded = true, onExpand, focusMessage,
       )}
 
       <div className="chat-panel__input">
+        {keptDraft && tab === "wolf" && privateRequest?.target && canSend &&
+          <small className="kept-draft" role="status">
+            入力中の下書きを残しました。{keptDraft}を提案するには下書きを空にして「襲撃の相談」から選んでください。
+          </small>}
         {packChoices.length > 0 && (
           <label className="pack-choice">襲撃の相談
             <select value="" disabled={sending || Boolean(draft)} onChange={(e) => {

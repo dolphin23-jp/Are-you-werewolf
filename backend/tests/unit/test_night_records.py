@@ -86,6 +86,8 @@ def test_night_logs_are_resolved_role_scoped_and_do_not_reveal_causes() -> None:
 def test_pages_wolf_chat_keeps_suggestions_separate_from_the_attack(mode: str) -> None:
     table = _Session("ミナト", 3, mode)
     table.dispatch("start", {})
+    assert table.dispatch("view", {})["last_resolved_night"] is None
+    table.dispatch("resolve-night", {})
     assert table.dispatch("view", {})["last_resolved_night"] == 0
     table.dispatch("start-discussion", {})
     table.dispatch("chat", {"content": "襲撃先：ソウタ", "channel": "wolf"})
@@ -101,6 +103,8 @@ def test_pages_wolf_chat_keeps_suggestions_separate_from_the_attack(mode: str) -
     while state.phase in (Phase.VOTING, Phase.RUNOFF):
         table.dispatch("vote", {"target_id": state.votable_ids("p0")[0]})
     table.dispatch("start-night", {})
+    assert table.dispatch("view", {})["your_pack_attacks"] == []
+    table.dispatch("resolve-night", {})
     view = table.dispatch("view", {})
     assert suggestion in view["your_pack_candidates"]
     assert view["your_pack_attacks"][0]["target_id"] == state.attack_records[0].target_id

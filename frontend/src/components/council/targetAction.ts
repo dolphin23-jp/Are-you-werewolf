@@ -17,6 +17,7 @@ interface TargetAction {
 // Keep seats and the final confirmation form on the same eligibility rules.
 export function targetAction(view: GameView): TargetAction | null {
   const { players, your_player_id: me, your_role: role, phase, day } = view;
+  if (phase === "night" && view.night_resolving) return null;
   if (!players.some((p) => p.player_id === me && p.alive)) return null;
 
   let kind: TargetAction["kind"];

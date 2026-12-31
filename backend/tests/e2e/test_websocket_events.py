@@ -75,16 +75,9 @@ def test_mutating_routes_succeed_with_a_websocket_client_connected():
         resp = client.post(f"/api/games/{session_id}/start")
         assert resp.status_code == 200
 
-        debug = client.get(f"/api/games/{session_id}/debug").json()
-        if debug["phase"] == "night" and debug["day"] == 0:
-            human_role = next(p["role"] for p in debug["players"] if p["player_id"] == human_id)
-            if human_role == "seer":
-                other = next(p["player_id"] for p in debug["players"] if p["player_id"] != human_id)
-                resp = client.post(
-                    f"/api/games/{session_id}/night-action",
-                    json={"action_type": "divine", "target_id": other},
-                )
-                assert resp.status_code == 200
+        view = client.get(f"/api/games/{session_id}/view").json()
+        assert (view["phase"], view["day"]) == ("night", 0)
+        assert client.post(f"/api/games/{session_id}/resolve-night").status_code == 200
 
         debug = client.get(f"/api/games/{session_id}/debug").json()
         assert debug["phase"] == "dawn"

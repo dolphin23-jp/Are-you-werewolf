@@ -423,7 +423,12 @@ class GameState:
                 {"voter_id": v.voter_id, "target_id": v.target_id, "day": v.day, "round": v.round}
                 for v in self.vote_records
             ],
-            "first_victim_id": self.first_victim_id,
+            # Before dawn only the seer needs to exclude this seat from the picker.
+            "first_victim_id": (
+                self.first_victim_id
+                if role == RoleName.SEER or self.last_resolved_night is not None
+                else None
+            ),
             "has_voted_current_round": viewer_id in self.pending_votes,
             "typing_player_ids": [
                 player_id

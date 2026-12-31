@@ -109,7 +109,7 @@ class HistoryBots(Bots):
                     RoleCertainty.CONFIRMED if p == pid or p in allies else RoleCertainty.EXCLUDED
                 )
             for attack in state.attack_records:
-                if attack.wolf_id == pid and not attack.succeeded and attack.target_id in alive:
+                if attack.target_id in alive:
                     fox[attack.target_id] = 0.8
         elif role == Role.FREEMASON:
             for p in allies:
@@ -327,11 +327,15 @@ class HistoryBots(Bots):
                     return proposed, f"{change}（共有の相方申告）"
         return old, "投票宣言を維持"
 
-    def _choose(self, pid: str, choices: list[str], action: str) -> str:
-        # Keep a seat's tie-breaks stable across repeated questions. Choosing a
-        # different phrase must not by itself reroll the next ballot or action.
+    def _decision_rng(self, pid: str, action: str) -> random.Random:
+        # Repeated questions and non-binding previews must use the same
+        # tie-break as the decision, without consuming the dialogue RNG.
         state = self.state
-        rng = random.Random(f"{self.choice_seed}:{state.day}:{state.vote_round}:{pid}:{action}")
+        return random.Random(f"{self.choice_seed}:{state.day}:{state.vote_round}:{pid}:{action}")
+
+    def _choose(self, pid: str, choices: list[str], action: str) -> str:
+        state = self.state
+        rng = self._decision_rng(pid, action)
         inputs, evidence = self._assessment(pid)
         utility = _UTILITIES[action]
         scores = {p: utility(inputs, p) for p in choices}

@@ -163,11 +163,13 @@ async def after_human_private_chat(session: GameSession, channel: str) -> None:
     coordinator = _live_coordinator(session)
     if coordinator is None:
         return
-    _spawn(
+    task = _spawn(
         session,
         f"{channel} chat reply",
         lambda: coordinator.respond_to_private_chat(session, channel),
     )
+    session.private_chat_tasks.add(task)
+    task.add_done_callback(session.private_chat_tasks.discard)
 
 
 async def after_human_vote(session: GameSession) -> None:
@@ -193,30 +195,35 @@ async def after_human_night_action(session: GameSession) -> None:
     coordinator = _live_coordinator(session)
     if coordinator is None:
         return
-    await _drive(session, "night", lambda: coordinator.run_night_phase(session))
+    session.night_resolving = True
+    try:
+        # A reply requested just before confirmation still belongs to this
+        # night. The task's own callback reports any provider failure.
+        if session.private_chat_tasks:
+            await asyncio.gather(*session.private_chat_tasks, return_exceptions=True)
+        await _drive(session, "night", lambda: coordinator.run_night_phase(session))
+    finally:
+        session.night_resolving = False
 
 
-def _human_has_pending_night_action(session: GameSession) -> bool:
+def needs_night_target(session: GameSession) -> bool:
+    """Only the initial divination may be skipped by an acting player."""
     state = session.controller.state
-    human = state.players.get(session.human_id)
-    if human is None or not human.alive:
+    human = state.players[session.human_id]
+    if not human.alive or state.day == 0:
         return False
-    if state.day == 0:
-        return human.role == RoleName.SEER
-    if human.role in (RoleName.SEER, RoleName.HUNTER):
-        return True
-    if human.role == RoleName.WEREWOLF and session.human_id == session.controller.alpha_wolf_id:
-        return True
-    return False
+    if human.role == RoleName.SEER:
+        return state.pending_divine is None
+    if human.role == RoleName.HUNTER:
+        return state.pending_guard is None
+    return (
+        human.role == RoleName.WEREWOLF
+        and session.human_id == session.controller.alpha_wolf_id
+        and state.pending_attack is None
+    )
 
 
 async def after_night_phase_entered(session: GameSession) -> None:
-    """Call right after entering NIGHT (start_game or start_night). If the
-    human has no possible night action this night, there is nothing to wait
-    on, so run the AI night phase immediately instead of stalling on a
-    human input that will never come."""
-    coordinator = _live_coordinator(session)
-    if coordinator is None:
-        return
-    if not _human_has_pending_night_action(session):
-        await _drive(session, "night", lambda: coordinator.run_night_phase(session))
+    """Every living human gets time to read, consult or act, even on night zero."""
+    if not session.controller.state.players[session.human_id].alive:
+        await after_human_night_action(session)

@@ -211,15 +211,8 @@ def test_a_spent_budget_stops_the_ai_and_the_view_says_so(
 
     with caplog.at_level(logging.WARNING, logger="app.api.orchestrator"):
         assert client.post(f"/api/games/{sid}/start").status_code == 200
-        if not calls:
-            # The human is the seer, so the night waits for their divination.
-            debug = client.get(f"/api/games/{sid}/debug").json()
-            target = next(p["player_id"] for p in debug["players"] if p["player_id"] != "p0")
-            resp = client.post(
-                f"/api/games/{sid}/night-action",
-                json={"action_type": "divine", "target_id": target},
-            )
-            assert resp.status_code == 200
+        assert not calls  # Even a passive seat can confer before the AI moves.
+        assert client.post(f"/api/games/{sid}/resolve-night").status_code == 200
 
     assert calls == ["run_night_phase"]
     assert session.ai_budget_exhausted is True

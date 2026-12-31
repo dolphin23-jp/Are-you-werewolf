@@ -122,7 +122,10 @@ class GameController:
         # Only revealed to werewolves themselves -- who the alpha is would
         # otherwise leak a player's team to non-wolf viewers.
         if player is not None and player.role == RoleName.WEREWOLF:
-            view["is_alpha_wolf"] = player_id == self._alpha_tracker.alpha_id
+            alpha = self._alpha_tracker.alpha_id
+            view["is_alpha_wolf"] = player_id == alpha and player.alive
+            if self.state.players[alpha].alive:
+                view["alpha_wolf_id"] = alpha
         return view
 
     def get_debug_view(self) -> dict[str, Any]:
@@ -134,12 +137,16 @@ class GameController:
 
     # -- phase transitions --
 
-    def start_game(self) -> None:
+    def start_game(self, *, protect_first_night: str | None = None) -> None:
         self._transition(PhaseEvent.START_GAME)
         active_assignment = {
             pid: player.role for pid, player in self.state.players.items() if player.alive
         }
         self.state.first_victim_id = self._assigner.pick_first_victim(active_assignment)
+        # Only interactive sessions protect the human from the scripted opening loss.
+        if self.state.first_victim_id == protect_first_night:
+            del active_assignment[self.state.first_victim_id]
+            self.state.first_victim_id = self._assigner.pick_first_victim(active_assignment)
 
     def resolve_night(self) -> None:
         if self.state.phase != Phase.NIGHT:

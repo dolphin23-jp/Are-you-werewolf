@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { ROLE_LABELS, type GameView } from "../../api/types";
 import { speechKind } from "../panels/chatLog";
 import { deathBadge, deathLabel, noteKey, readNote } from "./records";
+import { crew, tableIntel, type Intel } from "./intelRecords";
+import { SeatIntel } from "./TableIntel";
 import { Portrait } from "./Portrait";
 import { seating, speechLayout } from "./seating";
 import "./speechFx.css";
@@ -10,6 +12,7 @@ interface Props {
   view: GameView;
   onInspect: (id: string) => void;
   onMessage: (id: string) => void;
+  intel?: Intel;
   localMarks?: Record<string, string>;
   children: ReactNode;
 }
@@ -40,7 +43,7 @@ function useSpeech(view: GameView) {
   return messages[index];
 }
 
-export function RoundTable({ view, onInspect, onMessage, children, localMarks }: Props) {
+export function RoundTable({ view, onInspect, onMessage, children, localMarks, intel = tableIntel(view) }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 900, height: 520 });
   useLayoutEffect(() => {
@@ -83,6 +86,10 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks }:
           {players.map((player, i) => {
             const { player_id: id, name, alive } = player;
             const me = id === view.your_player_id;
+            const team = crew(view, id);
+            const intelText = [team && (me ? "あなた" : "仲間") + "・" + team,
+              ...[...intel.personal, ...intel.reports].filter(row => row.target === id).map(intel.describe),
+            ].filter(Boolean).join(" ／ ");
             const justDied = !alive && player.death_day === view.day &&
               (player.death_cause === "executed" ? view.phase === "vote_result" : view.phase === "dawn");
             const role = view.co_declarations.find((c) => c.player_id === id)?.claimed_role;
@@ -93,7 +100,8 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks }:
               <button
                 type="button" key={id} className="seat" data-player-id={id}
                 aria-label={`${name}${me ? "（あなた）" : ""}・${alive ? "生存" : "死亡"}の詳細`}
-                title={[name, deathLabel(player), marks[id]].filter(Boolean).join(" ・ ")}
+                aria-description={intelText || undefined} data-team={team}
+                title={[name, deathLabel(player), marks[id], intelText].filter(Boolean).join(" ・ ")}
                 data-toward={x < 0 ? "left" : "right"} data-upper={y < 0} data-axis={Math.abs(x) < rx * .3} data-executed={player.death_cause === "executed"}
                 data-alive={alive} data-fallen={justDied || undefined} data-me={me} data-speaking={speaker === i}
                 data-speech={speaker === i ? kind : undefined}
@@ -102,7 +110,11 @@ export function RoundTable({ view, onInspect, onMessage, children, localMarks }:
               >
                 {live && speaker === i && <span className="seat-signal" key={latest.message_id} aria-hidden="true" />}
                 <Portrait playerId={id} className="seat-face" />
-                <span className="seat-name">{name}</span>
+                <span className="seat-name">
+                  {team && <b aria-hidden="true">{team === "アルファ" ? "α" : team === "相方" ? "共" : "狼"}</b>}
+                  {name}
+                </span>
+                <SeatIntel id={id} intel={intel} />
                 {!alive ? <span className="seat-status" aria-label={deathLabel(player)}>{deathBadge(player)}</span>
                   : typing ? <span className="seat-status typing" title="入力中" aria-hidden="true"><i /><i /><i /></span>
                   : role ? <span className="seat-status" title={ROLE_LABELS[role] + "CO"}>{ROLE_LABELS[role][0]}CO</span>

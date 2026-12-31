@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type CSSProperties } from "react";
+import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
 import type { GameView, Phase } from "../../api/types";
 import { playCue } from "../../sound/audio";
 import { Portrait } from "./Portrait";
@@ -31,7 +31,7 @@ export function PhaseEffects({ view }: { view: GameView }) {
 }
 
 // Engraved symbols share the same brass setting as the portraits around the table.
-function Emblem({ kind }: { kind: Action["kind"] | "night" | "dawn" | "done" }) {
+export function Emblem({ kind }: { kind: Action["kind"] | "night" | "dawn" | "done" }) {
   return <svg className="ritual-seal" viewBox="0 0 52 52" fill="none" stroke="currentColor"
     strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="26" cy="26" r="23" strokeWidth=".7" opacity=".65" />
@@ -95,9 +95,13 @@ interface ActionFormProps {
   onSelect: (id: string) => void;
   onSubmit: () => void;
   onSkip?: () => void;
+  shortcut?: ReactNode;
+  optionNote?: (id: string) => string | undefined;
 }
 
-export function ActionForm({ action, target, title, note, submitting, onSelect, onSubmit, onSkip }: ActionFormProps) {
+export function ActionForm({
+  action, target, title, note, submitting, onSelect, onSubmit, onSkip, shortcut, optionNote,
+}: ActionFormProps) {
   const { kind, label, candidates } = action;
   const voting = kind === "vote";
   const candidate = candidates.find((p) => p.player_id === target);
@@ -121,19 +125,23 @@ export function ActionForm({ action, target, title, note, submitting, onSelect, 
   return <div className={`panel ritual-form ${voting ? "vote-panel" : "night-action-panel"}`}
     ref={form} data-action={kind} aria-busy={submitting}>
     <h3><Emblem kind={kind} />{title}</h3>
-    {note && <p className="vote-panel__note">{note}</p>}
-    <div className="ritual-choice">
+    {note && <p className={voting ? "vote-panel__note" : "night-proposals"}>{note}</p>}
+    <div className="ritual-choice" data-annotated={candidate && optionNote?.(candidate.player_id) ? true : undefined}>
       {candidate && <Portrait key={candidate.player_id} playerId={candidate.player_id} />}
       <select aria-label={voting ? "投票先" : "夜の行動の対象"}
         value={target} onChange={(e) => onSelect(e.target.value)} disabled={submitting}>
         <option value="">{voting ? "投票先を選択..." : "対象を選択..."}</option>
-        {candidates.map((p) => <option key={p.player_id} value={p.player_id}>{p.name}</option>)}
+        {candidates.map((p) => {
+          const extra = optionNote?.(p.player_id);
+          return <option key={p.player_id} value={p.player_id}>{p.name}{extra && " " + extra}</option>;
+        })}
       </select>
     </div>
     <button type="button" className="btn btn--primary ritual-submit" aria-label={label}
       aria-describedby={candidate ? hint : undefined} disabled={!candidate || submitting} onClick={onSubmit}>
       <span key={target} id={hint} aria-live="polite">{submitting ? (voting ? "投票中…" : "送信中…") : text}</span>
     </button>
+    {shortcut}
     {onSkip && <button className="btn ritual-skip" type="button" disabled={submitting} onClick={onSkip}>
       占わずに進める
     </button>}

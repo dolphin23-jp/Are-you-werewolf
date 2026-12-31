@@ -21,7 +21,7 @@ from app.engine.speech_events import current_role_claim
 from app.engine.state import ChatMessage
 from app.pages.bots import Bots
 from app.pages.history_bots import HistoryBots
-from app.pages.pack import consult_pack
+from app.pages.pack import consult_pack, suggest_attacks
 
 HUMAN = "p0"
 AI_NAMES = (
@@ -62,6 +62,20 @@ def _clear_results(game: GameController, source: str, target: str | None = None)
     for result in game.state.public_result_claims:
         if result.claimant_id == HUMAN and (target is None or result.target_id == target):
             game.retract_public_result(HUMAN, result.result_type, result.target_id, source)
+
+
+def _reported_night(label: str | None, role: RoleName, today: int) -> int | None:
+    """Only date an explicit report. A player can be bluffing about their role."""
+    if label == "初夜":
+        night = 0
+    elif label == "昨夜":
+        night = today - 1
+    elif label and label.endswith("夜"):
+        night = int(label.partition("日")[0])
+    else:
+        return None
+    first = 0 if role == RoleName.SEER else 1
+    return night if first <= night < today else None
 
 
 def _record_claims(game: GameController, text: str, source: str) -> str | None:
@@ -115,14 +129,16 @@ def _record_claims(game: GameController, text: str, source: str) -> str | None:
             action = "占って" if active.role == RoleName.SEER else "霊媒して"
             verdict = re.search(
                 rf"(?:^|[、。\s])(?:{verb}結果|結果|訂正)?[:：、\s]*"
-                rf"(?:(?:昨夜|昨日|今朝)(?:は|の)?[、\s]*)?{name}"
-                rf"(?:(?:を)?{action}|は|が|[=：:、])?\s*(白|黒|○|●)"
+                r"(?:(?P<night>初夜|昨夜|[0-9０-９]{1,2}日目の?夜|昨日|今朝)(?:は|の)?[、：:\s]*"
+                rf"(?:(?:{verb}結果|結果)は?[、：:\s]*)?)?{name}"
+                rf"(?:(?:を)?{action}|は|が|[=：:、])?\s*(?P<color>白|黒|○|●)"
                 r"(?:です|でした|だった|だ)?(?:$|[、。\s！!])",
                 text,
             )
             if verdict:
-                black = verdict[1] in ("黒", "●")
-                game.public_result(HUMAN, active.role, pid, black, source)
+                black = verdict["color"] in ("黒", "●")
+                night = _reported_night(verdict["night"], active.role, game.state.day)
+                game.public_result(HUMAN, active.role, pid, black, source, referenced_day=night)
                 notes.append(player.name + ("は黒" if black else "は白"))
     return "・".join(notes) or None
 
@@ -157,17 +173,33 @@ class _Session:
         self.due = 0.0
 
     def _night(self, now: float) -> None:
-        self.bots.night()
+        # A living player always gets the night screen. Ability-free nights
+        # still allow consulting allies and reviewing the table before dawn.
+        human_wolf = self.human.alive and self.human.role == RoleName.WEREWOLF
+        self.bots.night(defer_attack=human_wolf)
+        if human_wolf and self.game.state.day:
+            suggest_attacks(self.bots, HUMAN)
+        if not self.human.alive:
+            self._finish_night(now)
+
+    def _finish_night(self, now: float) -> None:
         state = self.game.state
-        if isinstance(self.bots, HistoryBots) and self.game.alpha_wolf_id != HUMAN:
-            self.bots.pack_target = None
-        needs_action = self.human.role == RoleName.SEER or (
-            state.day > 0
-            and (self.human.role == RoleName.HUNTER or self.game.alpha_wolf_id == HUMAN)
-        )
-        if not self.human.alive or not needs_action:
-            self.game.resolve_night()
-            self.due = now + SPECTATOR_SECONDS
+        if state.phase != Phase.NIGHT:
+            raise ValueError("夜の時間ではありません")
+        if state.day and self.human.alive:
+            if self.human.role == RoleName.SEER and state.pending_divine is None:
+                raise ValueError("占い先を選んでください")
+            if self.human.role == RoleName.HUNTER and state.pending_guard is None:
+                raise ValueError("護衛先を選んでください")
+            if self.human.role == RoleName.WEREWOLF and state.pending_attack is None:
+                if self.game.alpha_wolf_id == HUMAN:
+                    raise ValueError("襲撃先を選んでください")
+                # An AI alpha must wait until its human teammate finishes
+                # consulting. The last proposal can still change the outcome.
+                self.bots.attack()
+        self.game.resolve_night()
+        self.bots.pack_target = None
+        self.due = now + SPECTATOR_SECONDS
 
     def _discuss(self, now: float) -> None:
         self.game.start_discussion()
@@ -315,7 +347,7 @@ class _Session:
                 self._queue_question(self.game.state.chat_log[-1])
             self.waiting = False
             self.due = now + TURN_SECONDS
-        elif channel == "wolf" and isinstance(self.bots, HistoryBots):
+        elif channel == "wolf":
             consult_pack(self.bots, self.game.state.chat_log[-1])
         return source
 
@@ -365,15 +397,9 @@ class _Session:
             self._night(now)
         elif action == "night-action":
             game.submit_night_action(HUMAN, body["action_type"], body["target_id"])
-            if isinstance(self.bots, HistoryBots):
-                self.bots.pack_target = None
-            game.resolve_night()
-            self.due = now + SPECTATOR_SECONDS
+            self._finish_night(now)
         elif action == "resolve-night":
-            if state.day != 0 or self.human.role != RoleName.SEER:
-                raise ValueError("初日の占いのみスキップできます")
-            game.resolve_night()
-            self.due = now + SPECTATOR_SECONDS
+            self._finish_night(now)
         elif action == "start-discussion":
             self._discuss(now)
         elif action == "end-discussion":

@@ -236,7 +236,7 @@ def get_transcript(session_id: str) -> dict[str, Any]:
 @router.post("/{session_id}/start", response_model=OkResponse)
 async def start_game(session_id: str) -> OkResponse:
     session = _get_session(session_id)
-    _run(session.controller.start_game)
+    _run(session.controller.start_game, protect_first_night=session.human_id)
     await orchestrator.after_night_phase_entered(session)
     return OkResponse()
 
@@ -251,6 +251,7 @@ def get_view(session_id: str, player_id: str | None = Query(default=None)) -> di
     awaiting = bool(
         round_state and round_state.awaiting_human and viewer == session.human_id
     )
+    view["night_resolving"] = session.night_resolving
     view["awaiting_your_speech"] = awaiting
     view["discussion_paused"] = bool(
         session.discussion_paused or session.discussion_pause_requested
@@ -294,6 +295,10 @@ async def chat(
     session_id: str, req: ChatRequest, player_id: str | None = Query(default=None)
 ) -> ChatResponse:
     session = _get_session(session_id)
+    if session.night_resolving:
+        raise HTTPException(status_code=409, detail="夜の処理中は発言できません")
+    if session.controller.state.phase == Phase.NIGHT and req.channel == "public":
+        raise HTTPException(status_code=400, detail="夜は仲間とのチャットのみ使えます")
     author = _resolve_player_id(session, player_id)
     message_id = _run(
         session.controller.chat,
@@ -343,14 +348,30 @@ async def vote(
     return OkResponse()
 
 
+def _require_open_night(session: GameSession) -> None:
+    # Check before a second tab can overwrite an already committed choice.
+    if session.night_resolving:
+        raise HTTPException(status_code=409, detail="すでに夜の処理中です")
+    if session.controller.state.phase != Phase.NIGHT:
+        raise HTTPException(status_code=400, detail="現在は夜ではありません")
+
+
+async def _finish_ai_night(session: GameSession) -> None:
+    await orchestrator.after_human_night_action(session)
+    if session.controller.state.phase == Phase.NIGHT and not session.ai_budget_exhausted:
+        raise HTTPException(status_code=409, detail="夜の処理に失敗しました。再度お試しください")
+
+
 @router.post("/{session_id}/night-action", response_model=OkResponse)
 async def night_action(
     session_id: str, req: NightActionRequest, player_id: str | None = Query(default=None)
 ) -> OkResponse:
     session = _get_session(session_id)
+    _require_open_night(session)
     actor = _resolve_player_id(session, player_id)
     _run(session.controller.submit_night_action, actor, req.action_type, req.target_id)
-    await orchestrator.after_human_night_action(session)
+    if session.coordinator is not None and actor == session.human_id:
+        await _finish_ai_night(session)
     return OkResponse()
 
 
@@ -383,7 +404,13 @@ async def start_night(session_id: str) -> OkResponse:
 @router.post("/{session_id}/resolve-night", response_model=OkResponse)
 async def resolve_night(session_id: str) -> OkResponse:
     session = _get_session(session_id)
-    _run(session.controller.resolve_night)
+    _require_open_night(session)
+    if session.coordinator is not None and orchestrator.needs_night_target(session):
+        raise HTTPException(status_code=400, detail="夜の行動の対象を選んでください")
+    if session.coordinator is None or session.ai_budget_exhausted:
+        _run(session.controller.resolve_night)
+    else:
+        await _finish_ai_night(session)
     return OkResponse()
 
 

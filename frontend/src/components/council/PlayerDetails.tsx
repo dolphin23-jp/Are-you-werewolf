@@ -2,6 +2,9 @@ import { useState } from "react";
 import { ROLE_LABELS, type VoteRecordEntry } from "../../api/types";
 import { useGameStore } from "../../state/gameStore";
 import { Portrait } from "./Portrait";
+import { crew, actionName, privateRecords, publicReport, recordTime } from "./intelRecords";
+import { displayDay } from "./publicDay";
+import { Lock, Outcome } from "./TableIntel";
 import { targetAction } from "./targetAction";
 import { type Note, readNote, noteKey, deathLabel } from "./records";
 import { PlayerTimeline } from "./PlayerTimeline";
@@ -12,6 +15,7 @@ interface PlayerDetailsProps {
   onFilter: (id: string) => void;
   onMessage?: (id: string) => void;
   onMark?: (key: string, mark: string) => void;
+  onPropose?: (id: string) => void;
   onTarget: (id: string) => void;
 }
 
@@ -78,7 +82,7 @@ function voteRounds(votes: VoteRecordEntry[], playerId: string) {
   return [...rounds].reverse();
 }
 
-export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage }: PlayerDetailsProps) {
+export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage, onPropose }: PlayerDetailsProps) {
   const [history, setHistory] = useState(false);
   const view = useGameStore((s) => s.view);
   const player = view?.players.find((p) => p.player_id === playerId);
@@ -97,6 +101,11 @@ export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage 
   const votes = voteRounds(view.vote_history, playerId);
   const storageKey = noteKey(view, playerId);
   const status = deathLabel(player);
+  const team = crew(view, playerId);
+  const wolf = view.your_role === "werewolf";
+  const privateRows = privateRecords(view).filter(r => r.target === playerId || r.actor === playerId);
+  const canPropose = wolf && displayDay(view) > 0 && !view.night_resolving && player.alive &&
+    !team && view.players.some(p => p.player_id === view.your_player_id && p.alive);
 
   return (
     <article className="player-details">
@@ -104,6 +113,7 @@ export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage 
         <Portrait playerId={playerId} className="player-details__portrait" />
         <div>
           <h3>{player.name}{playerId === view.your_player_id && "（あなた）"}</h3>
+          {team && <div className="profile-team"><Lock />{playerId !== view.your_player_id && wolf && "仲間の"}{team}</div>}
           <span>{status} · {declaration ? `${ROLE_LABELS[declaration.claimed_role]}CO` : "COなし"}</span>
         </div>
       </div>
@@ -119,8 +129,16 @@ export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage 
             {targetLabels[action.kind]}
           </button>
         )}
+        {canPropose && onPropose && <button type="button" onClick={() => onPropose(playerId)}>襲撃候補を相談</button>}
       </div>
       {history ? <PlayerTimeline view={view} player={player} onMessage={onMessage} /> : <>
+        {privateRows.length > 0 && <section className="profile-intel">
+          <h4><Lock />{wolf ? "人狼限定" : "自分の記録"}</h4>
+          {privateRows.map((r, i) => <p key={i}>
+            {recordTime(r)}&#x3000;{name(r.actor)} {r.black !== undefined && actionName[r.kind]} → {name(r.target)}
+            <Outcome row={r} />
+          </p>)}
+        </section>}
         {messages.length > 0 && (
           <section>
             <h4>{player.alive ? "直近の発言" : "最後の発言"}</h4>
@@ -130,12 +148,15 @@ export function PlayerDetails({ playerId, onFilter, onTarget, onMark, onMessage 
         {(results.length > 0 || partners.length > 0) && (
           <section>
             <h4>公開された申告</h4>
-            {results.map((claim, index) => (
-              <p key={index}>
-                {claim.day}日目 {name(claim.claimant_id)}（{claim.result_type === "seer" ? "占い" : "霊媒"}）
-                → {name(claim.target_id)} {claim.is_werewolf ? "● 黒" : "○ 白"}
-              </p>
-            ))}
+            {results.map((claim, index) => {
+              const row = publicReport(view, claim);
+              const source = row.source;
+              return <div className="profile-report" key={index}>
+                <small>{recordTime(row)}{row.night != null && " · " + claim.day + "日目に報告"}</small>
+                <p>{name(row.actor)}（{actionName[row.kind]}）→ {name(row.target)} {row.black ? "● 黒" : "○ 白"}</p>
+                {source && onMessage && <button type="button" className="source-link" onClick={() => onMessage(source)}>発言へ ↗</button>}
+              </div>;
+            })}
             {partners.map((claim, index) => (
               <p key={index}>
                 {name(claim.claimant_id)} の共有相方 {name(claim.partner_id)}

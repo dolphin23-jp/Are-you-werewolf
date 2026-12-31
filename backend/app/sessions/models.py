@@ -52,6 +52,10 @@ class GameSession:
     discussion_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     discussion_round: DiscussionRoundState | None = None
     discussion_advance_task: asyncio.Task[Any] | None = None
+    # A human can hold the night open for private discussion. Finish those
+    # replies before the AI chooses its targets and reject duplicate confirms.
+    private_chat_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    night_resolving: bool = False
     # User-controlled pacing. A pause request is observed between generated
     # messages, so an in-flight provider request can finish without being cancelled.
     discussion_paused: bool = False

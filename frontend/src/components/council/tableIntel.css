@@ -1,0 +1,208 @@
+/* Keep the extra row in the table column, including when the journal is docked. */
+.council[data-phase]:has(.intel-bar) {
+  --ribbon-h: 36px;
+  --header-h: calc(clamp(51px,8dvh,78px) + var(--ribbon-h) + env(safe-area-inset-top));
+}
+.council-heading { grid-area: header; min-width: 0; }
+.council-heading .council-top { height: max(51px, calc(var(--header-h) - var(--ribbon-h))); }
+.intel-bar, .intel-scroll, .intel-bar button, .intel-allies, .intel-ledger h3,
+.profile-team, .profile-intel h4, .intel-list li > div, .intel-tabs {
+  display: flex;
+  align-items: center;
+}
+.intel-bar {
+  width: min(96%, 980px);
+  margin: auto;
+  height: calc(var(--ribbon-h) - 2px);
+  color: #fff4e4;
+  font: 500 13px/1.3 system-ui, sans-serif;
+  white-space: nowrap;
+  background: linear-gradient(100deg, #152033ed, #0a101cee);
+  border: 1px solid #a993655c;
+  border-radius: 9px;
+}
+.intel-scroll {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  padding: 0 7px;
+  scrollbar-width: thin;
+  scrollbar-color: #b9975d66 transparent;
+  gap: 6px;
+  height: 100%;
+}
+.intel-bar button, .intel-ledger button {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  gap: 4px;
+  padding: 0 4px;
+  flex: none;
+  border-radius: 5px;
+  min-height: 100%;
+}
+.intel-bar button:focus-visible { outline-offset: -2px; }
+.intel-bar .intel-open {
+  color: var(--gold);
+  padding: 0 10px;
+  font-weight: 650;
+  border-right: 1px solid #cfaa6855;
+  background: #cfaa6812;
+  border-radius: 8px 0 0 8px;
+}
+.intel-open span { font: 20px/1 serif; }
+.intel-bar button:hover, .intel-ledger button:hover { background: #f1d5951f; }
+.intel-empty { font-size: 12px; color: #e3dccc; }
+.intel-allies { color: #a5eede; gap: 3px; flex: none; height: 100%; }
+.intel-allies[data-wolf=true] { color: #ffb09f; }
+.intel-allies button { font-weight: 700; }
+.intel-allies button[data-dead=true] { text-decoration: line-through; opacity: .8; }
+.intel-allies:has(+ button) { border-right: 1px solid #cfaa6855; padding-right: 6px; }
+.intel-chip small { color: #e1ca9e; font-size: .93em; font-weight: 600; }
+.intel-chip span, .intel-chip em, .intel-list em { color: #ccb692; font-size: .92em; font-style: normal; }
+.intel-chip[data-private=true] { color: #acefdb; }
+.intel-chip[data-private=true] small { color: inherit; }
+.intel-outcome, .seat-report, .seat-private {
+  padding: 2px 4px;
+  font-weight: 750;
+  line-height: 1.1;
+  border: 1px solid #91becc;
+  border-radius: 5px;
+  color: #152232;
+  background: #dbf2ff;
+  white-space: nowrap;
+}
+.intel-outcome { font-size: 12px; }
+.intel-outcome[data-black=true], .seat-report[data-black=true] { background: #291628; color: #ffb1a5; border-color: #dc796a; }
+.intel-outcome[data-kind=proposal], .seat-private[data-kind=proposal] { background: #362718; color: #ffcf93; border-color: #ffbf67; }
+.intel-outcome[data-kind=attack], .seat-private[data-kind=attack] { background: #651e27; color: #ffe1cc; border-color: #ff947c; }
+.intel-outcome[data-kind=guard] { color: #b4ffed; background: #133234; border-color: #86dec7; }
+
+.table-stage .seat[data-team] { --crew: #ff866c; --crew-ink: #54181e; }
+.table-stage .seat[data-team="相方"] { --crew: #6de2c7; --crew-ink: #083d40; }
+.table-stage .seat[data-team] .seat-name {
+  border-color: var(--crew);
+  box-shadow: 0 0 0 1px var(--crew-ink), 0 0 10px var(--crew-ink);
+  padding-inline: 1px 4px;
+  max-width: 119%;
+}
+.seat-name b {
+  display: inline-block;
+  color: var(--crew-ink);
+  background: var(--crew);
+  padding: 0 2px;
+  margin-right: 2px;
+  font-weight: 850;
+  border-radius: 3px;
+}
+.table-stage .seat[data-team] .seat-face { outline: 2px solid var(--crew); }
+.seat-report, .seat-private {
+  position: absolute;
+  pointer-events: none;
+  box-shadow: 0 1px 4px #000b;
+  font-size: clamp(10px,1.46dvh,13px);
+}
+.seat-report {
+  top: -4%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.seat-report[data-split=true] {
+  background: linear-gradient(110deg,#fff4cd 68%,#f5a59a 69%);
+  color: #331f1c;
+  border-color: #edc673;
+}
+/* Private information has a separate emerald seal. It never replaces public reports. */
+.seat-private {
+  top: 49%;
+  left: -5px;
+  transform: translateY(-50%);
+  border-color: #86dec7;
+  color: #b4ffed;
+  background: #103533;
+}
+.seat-private[data-black=true] { color: #ffe1cc; background: #651e27; }
+.seat[data-toward="left"] .seat-private { left: auto; right: -5px; }
+.seat:has(.seat-private)[data-toward="left"] .seat-mark { left: -4px; right: auto; }
+.seat:has(.seat-private)[data-toward="right"] .seat-mark { right: -4px; left: auto; }
+.table-stage .seat[data-toward]:has(.seat-report) .seat-status {
+  top: 47%;
+  transform: translateY(-50%);
+  right: auto;
+  left: -4px;
+}
+.table-stage .seat[data-toward="right"]:has(.seat-report) .seat-status { left: auto; right: -4px; }
+/* Keep a handwritten mark on the side when there is no personal seal. */
+.table-stage .seat:has(.seat-private) .seat-mark { top: 9%; }
+.table-stage .seat:has(.seat-private):not(:has(.seat-report)) .seat-status {
+  top: -4%;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.seat[data-small=true] :is(.seat-report,.seat-private) { font-size: 9px; padding: 1px 2px; }
+.table-stage .seat[data-small=true][data-team] .seat-name { font-size: 9px; padding-inline: 1px; }
+.seat[data-small=true] .seat-name b { margin-right: 1px; padding-inline: 1px; }
+.intel-ledger { font-size: 14px; overflow-wrap: anywhere; }
+.intel-ledger h3, .profile-team, .profile-intel h4 { color: #9fe4d2; font-size: 15px; gap: 7px; }
+.intel-ledger h3:not(:first-child) { margin-top: 22px; color: var(--gold); }
+.intel-ledger p { font-size: 13px; line-height: 1.6; color: var(--text-dim); margin: 7px 0; }
+.intel-list { list-style: none; padding: 0; margin: 10px 0; }
+.intel-list li, .profile-report { border-top: 1px solid #d5b57945; padding: 8px 0 4px; }
+.intel-list small, .profile-report small { font-size: 12px; color: var(--text-dim); }
+.intel-list li > div, .intel-tabs { gap: 5px; flex-wrap: wrap; }
+.intel-ledger button { min-height: 36px; font-size: 14px; }
+.intel-ledger .intel-source { color: var(--gold); margin-left: auto; font-size: 12px; }
+.intel-tabs button { padding: 3px 8px; border: 1px solid var(--border); }
+.intel-tabs button[aria-pressed=true] { color: var(--gold); border-color: var(--gold); background: #f0bc5520; }
+.profile-intel .intel-outcome { margin-left: 5px; }
+.profile-report p { display: inline; }
+.profile-report small { display: block; }
+@media (max-width: 700px), (max-height: 580px) {
+  .council[data-phase]:has(.intel-bar) { --ribbon-h: 33px; }
+  .intel-bar { font-size: 12px; }
+  .intel-bar .intel-open { padding-inline: 6px; gap: 3px; }
+  .intel-scroll { scrollbar-width: none; padding-inline: 5px; }
+  .intel-empty { font-size: 11px; }
+  .intel-chip { gap: 2px; }
+}
+@media (max-height: 520px), (max-width: 989px) and (min-height: 720px) {
+  .council[data-phase="discussion"][data-journal="true"]:has(.intel-bar) { --header-h: calc(52px + env(safe-area-inset-top)); }
+  .council[data-phase="discussion"][data-journal="true"] .intel-bar { display: none; }
+}
+@media (max-height: 520px) and (min-width: 530px) {
+  .council[data-phase]:has(.intel-bar) { --ribbon-h: 28px; }
+  .intel-bar { max-width: 95%; }
+}
+.phase-announcement:has(.personal-result) p { margin-bottom: 6px; }
+.personal-result {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  gap: 5px;
+  padding: 6px 3px;
+  margin-bottom: 9px;
+  color: #b2f1de;
+  border-radius: 7px;
+  background: #13373999;
+  border: 1px solid #77c5b488;
+  cursor: pointer;
+  font: 500 clamp(12px,1.65dvh,15px)/1.3 system-ui, sans-serif;
+}
+.personal-result strong { min-width: 0; color: #fff6e9; }
+.personal-result svg, .personal-result span { flex: none; }
+.personal-result:hover { background: #194546; }
+@media (max-height: 560px) {
+  .table-action .phase-announcement { padding: 5px; }
+  .phase-announcement .personal-result { margin-bottom: 4px; padding: 2px; }
+}
+@media (max-height: 400px) and (min-width: 530px) {
+  .table-action .phase-announcement { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+  .table-action .phase-announcement p, .phase-announcement .personal-result {
+    grid-column: span 2; margin-bottom: 0;
+  }
+  .phase-announcement .tally-link { margin: 0; }
+}

@@ -335,3 +335,80 @@
 @keyframes your-turn {
   20% { background: #ffdf9c; color: #311e09; box-shadow: 0 0 12px #ffda9a82; }
 }
+
+/* Even without a targeted power, the player owns the night until they finish. */
+.table-action .ritual-form .night-hint {
+  color: #e4eaf5;
+  text-wrap: balance;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.table-action .ritual-form .night-proposals {
+  color: var(--sky);
+  text-wrap: balance;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ritual-form .btn.night-shortcut, .ritual-form .btn.night-finish {
+  min-height: 42px;
+  font-size: 14px;
+  padding: 5px 4px;
+}
+.ritual-form .btn.night-shortcut {
+  color: var(--sky);
+  border-color: color-mix(in srgb, var(--sky) 48%, transparent);
+  background: color-mix(in srgb, var(--sky) 8%, transparent);
+}
+.ritual-form .btn.night-shortcut:hover { background: color-mix(in srgb, var(--sky) 19%, transparent); }
+.ritual-form .btn.night-shortcut::after {
+  display: inline-block;
+  content: "";
+  width: .42em;
+  height: .42em;
+  margin: 0 2px 2px .5em;
+  border-block-start: 1.5px solid;
+  border-inline-end: 1.5px solid;
+  transform: rotate(45deg);
+}
+@media (max-width: 450px), (max-height: 650px) {
+  .table-action .ritual-form .night-hint { font-size: 13px; }
+  .table-action .ritual-form .night-proposals { font-size: 12px; }
+  .ritual-form .btn.night-shortcut, .ritual-form .btn.night-finish { min-height: 38px; font-size: 13px; }
+}
+@media (orientation: landscape) and (min-width: 530px) and (max-height: 520px) {
+  .table-action .ritual-form.night-rest { grid-template-columns: 1fr 1fr; }
+  .table-action .ritual-form:not(.night-rest) .night-shortcut,
+  .night-rest .night-finish:only-of-type { grid-column: 1 / -1; }
+}
+@media (max-width: 475px), (orientation: landscape) and (max-height: 520px) {
+  .ritual-choice[data-annotated] .portrait { display: none; }
+  .table-action .night-action-panel .ritual-choice[data-annotated] select { font-size: 14px; padding: 5px 17px 5px 7px; }
+}
+@media (max-height: 749px) {
+  .table-action .night-action-panel .night-hint { line-height: 1.35; }
+  .night-action-panel:not(.night-rest) .night-proposals { display: none; }
+  .table-action .night-action-panel .ritual-choice select { min-height: 39px; }
+}
+@media (max-width: 479px) and (max-height: 749px) {
+  .night-rest .night-proposals { display: none; }
+}
+/* Keep the card between seats when there is a composer below the table. */
+@media (min-width: 480px) and (min-height: 521px) and (max-height: 749px) {
+  .table-action .night-action-panel { grid-template-columns: minmax(0, 1fr) auto; }
+  .table-action .night-action-panel :is(h3, p, .night-shortcut, .ritual-skip) { grid-column: 1 / -1; }
+  .table-action .night-action-panel.night-rest { grid-template-columns: 1fr 1fr; }
+  .table-action .night-rest .night-shortcut { grid-column: auto; }
+  .night-rest .night-finish:only-of-type { grid-column: 1 / -1; }
+  .table-action .night-action-panel .ritual-submit { font-size: 14px; }
+  .table-action .night-action-panel .ritual-choice .portrait { display: none; }
+  .table-action .night-action-panel .ritual-choice .portrait + select { font-size: 14px; padding: 5px 20px 5px 7px; }
+}
+@media (orientation: landscape) and (min-width: 530px) and (max-height: 379px),
+       (orientation: landscape) and (min-width: 530px) and (max-width: 669px) and (max-height: 420px) {
+  .table-action .ritual-form.night-action-panel { grid-template-columns: 46fr 54fr; gap: 4px; padding: 6px; }
+  .table-action .night-action-panel:not(.night-rest) :is(h3, .night-shortcut, .ritual-skip) { grid-column: 1; }
+  .table-action .night-rest h3 { display: none; }
+  .table-action .night-action-panel:not(:has(.night-shortcut,.ritual-skip)) h3 { grid-row: span 2; }
+  .table-action .night-action-panel .ritual-skip { padding-inline: 2px; font-size: 13px; }
+  .table-action .night-action-panel .ritual-submit { grid-area: 2 / 2; max-width: none; font-size: 13px; padding-inline: 4px; }
+}

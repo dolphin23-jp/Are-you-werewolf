@@ -22,24 +22,16 @@ def test_full_game_via_api_reaches_a_terminal_or_later_phase():
     assert resp.status_code == 200
     body = resp.json()
     session_id = body["session_id"]
-    human_id = body["human_player_id"]
+    assert body["human_player_id"] == "p0"
     assert len(body["player_names"]) == 17
 
     resp = client.post(f"/api/games/{session_id}/start")
     assert resp.status_code == 200
 
-    debug = client.get(f"/api/games/{session_id}/debug").json()
-    # The AI coordinator (MockProvider) auto-advances the Day-0 night unless
-    # the human happens to be the seer, in which case it waits for us.
-    if debug["phase"] == "night" and debug["day"] == 0:
-        human_role = next(p["role"] for p in debug["players"] if p["player_id"] == human_id)
-        if human_role == "seer":
-            other = next(p["player_id"] for p in debug["players"] if p["player_id"] != human_id)
-            resp = client.post(
-                f"/api/games/{session_id}/night-action",
-                json={"action_type": "divine", "target_id": other},
-            )
-            assert resp.status_code == 200
+    view = client.get(f"/api/games/{session_id}/view").json()
+    assert (view["phase"], view["day"]) == ("night", 0)
+    assert view["night_resolving"] is False
+    assert client.post(f"/api/games/{session_id}/resolve-night").status_code == 200
 
     debug = client.get(f"/api/games/{session_id}/debug").json()
     assert debug["phase"] == "dawn"

@@ -199,6 +199,9 @@ export interface GameView {
   /** Only present when your_role is "werewolf": only the alpha may submit
    * the night attack. */
   is_alpha_wolf?: boolean;
+  /** Current leader, shared only with members of the pack. */
+  alpha_wolf_id?: string;
+  night_resolving?: boolean;
 }
 
 export interface DebugPlayer extends PublicPlayer {

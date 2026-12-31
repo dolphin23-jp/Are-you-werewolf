@@ -1,3 +1,5 @@
+import { RolePanel } from "../panels/RolePanel";
+import { Sheet } from "../council/Sheet";
 import { Replay } from "./Replay";
 import { deathLabel } from "../council/records";
 import { ROLE_LABELS, type DebugView, type GameView } from "../../api/types";
@@ -95,6 +97,7 @@ export function GameOverScreen() {
   const reset = useGameStore((s) => s.reset);
   const sessionId = useGameStore((s) => s.sessionId);
   const setError = useGameStore((s) => s.setError);
+  const [showRecords, setShowRecords] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   if (view?.phase !== "game_over") return null;
@@ -131,6 +134,12 @@ export function GameOverScreen() {
         <p className="lead">{view.victory_reason}</p>
       </div>
       <Replay key={view.session_id} view={view} />
+
+      {view.your_role && <button type="button" className="btn" aria-haspopup="dialog"
+        onClick={() => setShowRecords(true)}>自分の夜の記録・推理メモ</button>}
+      {showRecords && <Sheet title="自分の夜の記録" onDismiss={() => setShowRecords(false)}>
+        <RolePanel />
+      </Sheet>}
 
       {view.mock_mode === "history" && <DecisionReview view={view} />}
 

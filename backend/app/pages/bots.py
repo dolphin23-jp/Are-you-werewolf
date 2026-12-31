@@ -63,13 +63,44 @@ class Bots:
             gray = [p for p in fresh if p not in claims]
             return self.rng.choice(gray or fresh or choices)
         if action == "attack":
+            if self.pack_target in choices:
+                return self.pack_target
+            proposed = self.state.pack_candidates.get((self.state.day, pid))
+            if proposed in choices:
+                return proposed
             priority = [p for p in choices if p in claims]
             pool = priority if priority and self.rng.random() < 0.65 else choices
             return self.rng.choice(pool)
         priority = [p for p in choices if claims.get(p) in (Role.SEER, Role.MEDIUM)]
         return self.rng.choice(priority or choices)
 
-    def night(self) -> None:
+    def attack(self) -> None:
+        """Commit the AI alpha's decision, once any consultation is over."""
+        pid = self.game.alpha_wolf_id
+        if self.state.pending_attack is not None or self.state.players[pid].is_human:
+            return
+        targets = [p for p in self.state.alive_ids() if self._role(p) != Role.WEREWOLF]
+        claims = {c.player_id: c.claimed_role for c in self.state.co_declarations}
+        target = self._night_target(pid, "attack", targets, claims)
+        # Do not overwrite an earlier candidate with the final choice.
+        plan = f"今夜は{self._name(target)}に決めたよ。"
+        if self.pack_target == target:
+            plan = "提案どおり、" + plan
+        elif self.pack_target:
+            suggested = self._name(self.pack_target)
+            if self.pack_target not in targets:
+                plan = f"{suggested}はもういないから、" + plan
+            else:
+                plan = f"{suggested}の案も考えたけど、" + plan
+                plan += (
+                    "役職を名乗った人を先に落としたい。"
+                    if target in claims
+                    else "ここを残す方がリスクが高そうだ。"
+                )
+        self.game.chat(pid, plan, "wolf")
+        self.game.submit_night_action(pid, "attack", target)
+
+    def night(self, *, defer_attack: bool = False) -> None:
         state = self.state
         alive = state.alive_ids()
         claims = {c.player_id: c.claimed_role for c in state.co_declarations}
@@ -99,27 +130,8 @@ class Bots:
                     if pid != self.wolf_seer:
                         text = "潜伏するね。初日はあまり庇い合わずにいこう。"
                     self.game.chat(pid, text, "wolf")
-                elif pid == self.game.alpha_wolf_id and state.pending_attack is None:
-                    targets = [p for p in others if p not in self._allies(pid)]
-                    target = self._night_target(pid, "attack", targets, claims)
-                    plan = f"今夜は{self._name(target)}を襲うよ。"
-                    if self.pack_target == target:
-                        plan = "提案どおり、" + plan
-                    elif self.pack_target:
-                        suggested = self._name(self.pack_target)
-                        if self.pack_target not in targets:
-                            plan = f"{suggested}はもういないから、" + plan
-                        else:
-                            plan = f"{suggested}の案も考えたけど、" + plan
-                            plan += (
-                                "役職を名乗った人を先に落としたい。"
-                                if target in claims
-                                else "ここを残す方がリスクが高そうだ。"
-                            )
-                    self.game.chat(pid, plan, "wolf")
-                    self.game.submit_night_action(pid, "attack", target)
-                elif self.game.alpha_wolf_id == "p0":
-                    self.game.chat(pid, "護衛が入りそうな所を外すのもありだね。", "wolf")
+                elif not defer_attack and pid == self.game.alpha_wolf_id:
+                    self.attack()
             elif role == Role.HUNTER and state.day and state.pending_guard is None:
                 target = self._night_target(pid, "guard", others, claims)
                 self.game.submit_night_action(pid, "guard", target)

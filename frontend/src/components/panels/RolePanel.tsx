@@ -143,7 +143,11 @@ export function RolePanel() {
         {channel && view.allies.length > 0 && (
           <p>{isWolf ? "仲間" : "相方"} <strong>{view.allies.map(nameOf).join("、")}</strong></p>
         )}
-        {isWolf && me?.alive && <p>人狼チャットで「襲撃先：名前」と提案できます。</p>}
+        {isWolf && view.alpha_wolf_id && !view.is_alpha_wolf && <p>アルファ&#x3000;{nameOf(view.alpha_wolf_id)}</p>}
+        {isWolf && me?.alive && view.phase !== "game_over" && <p>
+          {displayDay(view) === 0 ? "初夜は襲撃がありません。仲間と作戦を相談できます。" :
+            "人狼チャットで「襲撃先：名前」と提案できます。最終決定はアルファが行います。"}
+        </p>}
       </div>
       <p className="night-privacy">推理メモはこのタブだけに保存されます。</p>
       {days.map((day) => {

@@ -43,6 +43,7 @@ class Browser:
 
 def test_public_chat_and_controls(monkeypatch: pytest.MonkeyPatch) -> None:
     browser = Browser(2, monkeypatch)
+    browser.call("resolve-night")
     browser.call("start-discussion")
     first = browser.view()
     assert len(first["public_chat"]) == 1
@@ -131,12 +132,20 @@ def test_complete_game(monkeypatch: pytest.MonkeyPatch, seed: int, mode: str) ->
         elif phase == "vote_result":
             browser.call("start-night")
         elif phase == "night":
-            kind = {"werewolf": "attack", "hunter": "guard", "seer": "divine"}[view["your_role"]]
+            if view["your_role"] == "seer":
+                kind = "divine"
+            elif view["day"] > 0 and view["your_role"] == "hunter":
+                kind = "guard"
+            elif view["day"] > 0 and view.get("is_alpha_wolf"):
+                kind = "attack"
+            else:
+                browser.call("resolve-night")
+                continue
             target = next(
                 p["player_id"]
                 for p in view["players"]
                 if p["alive"]
-                and p["player_id"] not in ["p0", view["first_victim_id"], *view["allies"]]
+                and p["player_id"] not in ["p0", view.get("first_victim_id"), *view["allies"]]
             )
             browser.call("night-action", target_id=target, action_type=kind)
     assert view["phase"] == "game_over"
@@ -163,6 +172,7 @@ def test_history_questions_and_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     def round_one() -> list[dict[str, Any]]:
         browser = Browser(2, monkeypatch, "history")
         assert browser.view()["mock_mode"] == "history"
+        browser.call("resolve-night")
         browser.call("start-discussion")
         question = browser.call("chat", content="ハルト、誰を疑ってる？")
         first = browser.view(3)["public_chat"][-1]
@@ -177,9 +187,13 @@ def test_history_questions_and_seed(monkeypatch: pytest.MonkeyPatch) -> None:
         return lines
 
     assert round_one() == round_one()
-    generated = Browser(None, monkeypatch, "history").view()
+    opening = Browser(None, monkeypatch, "history")
+    opening.call("resolve-night")
+    generated = opening.view()
     assert 0 <= generated["mock_seed"] <= 2147483647
-    repeat = Browser(generated["mock_seed"], monkeypatch, "history").view()
+    replay = Browser(generated["mock_seed"], monkeypatch, "history")
+    replay.call("resolve-night")
+    repeat = replay.view()
     assert generated["your_role"] == repeat["your_role"]
     assert generated["first_victim_id"] == repeat["first_victim_id"]
 
@@ -194,6 +208,7 @@ def test_proposal_changes_ballot_and_retraction_restores_control() -> None:
     def ballots(*messages: str) -> dict[str, str]:
         game = session._Session("あなた", 2, "history")
         game.dispatch("start", {})
+        game.dispatch("resolve-night", {})
         game.dispatch("start-discussion", {})
         game.dispatch("chat", {"content": "ハルト、誰を疑ってる？"})
         game.dispatch("discussion-control", {"action": "step"})
@@ -207,3 +222,142 @@ def test_proposal_changes_ballot_and_retraction_restores_control() -> None:
     proposed = ballots("指定：ソウタ")
     assert list(proposed.values()).count("p4") > list(control.values()).count("p4")
     assert ballots("指定：ソウタ", "指定撤回") == control
+
+
+def _first_regular_night(browser: Browser) -> dict[str, Any]:
+    browser.call("resolve-night")
+    browser.call("start-discussion")
+    browser.call("end-discussion")
+    view = browser.view()
+    while view["phase"] in ("voting", "runoff"):
+        choices = view["runoff_candidates"] or [
+            p["player_id"] for p in view["players"] if p["alive"]
+        ]
+        browser.call("vote", target_id=next(pid for pid in choices if pid != "p0"))
+        view = browser.view()
+    assert view["phase"] == "vote_result" and view["players"][0]["alive"]
+    browser.call("start-night")
+    night = browser.view(3600)
+    assert night["phase"] == "night" and night["last_resolved_night"] == 0
+    return night
+
+
+@pytest.mark.parametrize("mode", ["standard", "history"])
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 4, 11, 13, 16, 17])
+def test_every_living_seat_gets_an_opening_night(
+    monkeypatch: pytest.MonkeyPatch, mode: str, seed: int
+) -> None:
+    browser = Browser(seed, monkeypatch, mode)
+    initial = browser.view()
+    assert initial["phase"] == "night"
+    assert initial["day"] == 0 and initial["last_resolved_night"] is None
+    assert initial["your_pack_attacks"] == initial["your_divine_results"] == []
+    assert all(player["alive"] for player in initial["players"])
+    if initial["your_role"] != "seer":
+        assert initial["first_victim_id"] is None
+    with pytest.raises(ValueError):
+        browser.call("start-discussion")
+    if initial["your_role"] == "werewolf":
+        browser.call("chat", content="襲撃先：ソウタ", channel="wolf")
+        assert "初夜" in browser.view()["private_chat"][-1]["content"]
+        assert not browser.view()["your_pack_candidates"]
+    if initial["your_role"] == "freemason":
+        browser.call("chat", content="明日は一緒にCOしよう。", channel="freemason")
+        assert browser.view()["private_chat"][-1]["author_id"] == "p0"
+    assert browser.view(3600)["phase"] == "night"
+    browser.call("resolve-night")
+    morning = browser.view()
+    assert morning["phase"] == "dawn" and morning["last_resolved_night"] == 0
+    assert not morning["your_pack_attacks"] and not morning["your_pack_candidates"]
+    assert morning["public_chat"] == []
+    with pytest.raises(ValueError):
+        browser.call("resolve-night")
+
+
+@pytest.mark.parametrize("mode", ["standard", "history"])
+@pytest.mark.parametrize(
+    ("seed", "action", "record"),
+    [
+        (5, "divine", "your_divine_results"),
+        (16, "guard", "your_guard_records"),
+        (11, "attack", "your_pack_attacks"),
+    ],
+)
+def test_required_actions_cannot_be_skipped(
+    monkeypatch: pytest.MonkeyPatch, mode: str, seed: int, action: str, record: str
+) -> None:
+    browser = Browser(seed, monkeypatch, mode)
+    night = _first_regular_night(browser)
+    assert not night[record]
+    with pytest.raises(ValueError, match="選んでください"):
+        browser.call("resolve-night")
+    assert browser.view()["phase"] == "night"
+    if action == "attack":
+        assert night["is_alpha_wolf"] and night["your_pack_candidates"]
+        with pytest.raises(ValueError):
+            browser.call("night-action", action_type="attack", target_id=night["allies"][0])
+    browser.call("night-action", action_type=action, target_id="p4")
+    view = browser.view()
+    assert view["phase"] == "dawn"
+    assert view[record][0]["day"] == 1 and view[record][0]["target_id"] == "p4"
+    assert "succeeded" not in view[record][0]
+
+
+@pytest.mark.parametrize("mode", ["standard", "history"])
+def test_wolf_consultation_precedes_the_ai_alpha_choice(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    browser = Browser(3, monkeypatch, mode)
+    night = _first_regular_night(browser)
+    assert not night["is_alpha_wolf"]
+    assert night["alpha_wolf_id"] in night["allies"]
+    assert {c["wolf_id"] for c in night["your_pack_candidates"]} == set(night["allies"])
+    assert all(c["target_id"] != "p8" for c in night["your_pack_candidates"])
+    with pytest.raises(ValueError):
+        browser.call("night-action", action_type="attack", target_id="p8")
+    for suggestion in ["襲撃先：ソウタ", "襲撃先を撤回します。", "襲撃先：カイト"]:
+        browser.call("chat", channel="wolf", content=suggestion)
+    pending = browser.view(3600)
+    assert pending["phase"] == "night" and pending["your_pack_attacks"] == []
+    assert pending["public_chat"] == night["public_chat"]
+    proposals = pending["your_pack_candidates"]
+    assert [c["target_id"] for c in proposals if c["wolf_id"] == "p0"] == ["p8"]
+    browser.call("resolve-night")
+    view = browser.view()
+    assert view["your_pack_attacks"] == [
+        {"day": 1, "wolf_id": night["alpha_wolf_id"], "target_id": "p8"}
+    ]
+    assert view["your_pack_candidates"] == proposals
+
+
+@pytest.mark.parametrize("mode", ["standard", "history"])
+def test_medium_waits_for_dawn_then_keeps_private_result(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    browser = Browser(19, monkeypatch, mode)
+    night = _first_regular_night(browser)
+    assert not night["your_medium_results"]
+    dead = next(p for p in night["players"] if p["death_cause"] == "executed")
+    browser.call("resolve-night")
+    result = browser.view()["your_medium_results"]
+    assert result[0]["target_id"] == dead["player_id"] and result[0]["day"] == 1
+    browser.call("start-discussion")
+    current = browser.view()
+    assert current["your_medium_results"] == result
+    assert not current["your_pack_attacks"] and not current["your_pack_candidates"]
+
+
+@pytest.mark.parametrize("mode", ["standard", "history"])
+def test_withdrawn_night_proposal_restores_the_original_alpha_plan(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    browser = Browser(3, monkeypatch, mode)
+    night = _first_regular_night(browser)
+    initial = next(
+        c for c in night["your_pack_candidates"] if c["wolf_id"] == night["alpha_wolf_id"]
+    )
+    browser.call("chat", channel="wolf", content="襲撃先：カイト")
+    browser.call("chat", channel="wolf", content="襲撃先を撤回します。")
+    assert browser.view()["your_pack_candidates"] == night["your_pack_candidates"]
+    browser.call("resolve-night")
+    assert browser.view()["your_pack_attacks"] == [initial]
