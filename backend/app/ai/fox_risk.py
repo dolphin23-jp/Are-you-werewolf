@@ -190,7 +190,20 @@ def compare_risks(
             if branch.fox and branch.wolves == 1 and not parity:
                 for q in alive:
                     if q not in pack and solver.is_possible(h & has_role(q, R.FOX)):
-                        placements.append((pack, q, weight * fox[q]))
+                        # A pivot supports this pair only in worlds
+                        # where the speaker can also be a wolf.
+                        boost = 0.0
+                        for move in outlook.shifts:
+                            if move.target != q or move.strength <= boost:
+                                continue
+                            if move.source in pack or (
+                                move.source not in alive
+                                and solver.is_possible(
+                                    h & has_role(q, R.FOX) & has_role(move.source, R.WEREWOLF)
+                                )
+                            ):
+                                boost = move.strength
+                        placements.append((pack, q, weight * fox[q] * exp(boost)))
             elif solver.is_possible(h):
                 placements.append((pack, None, weight))
         total = sum(w for _, _, w in placements)

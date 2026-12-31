@@ -39,7 +39,9 @@ def action_scores(seat: BeliefEngine, action: str) -> dict[str, float]:
     }[action]
 
 
-def reasoning_note(seat: BeliefEngine, target: str, action: str) -> str:
+def reasoning_note(
+    seat: BeliefEngine, target: str, action: str, state: GameState | None = None
+) -> str:
     """For the post-game review only. Never pass private deductions to dialogue."""
     profile = {
         "evidence_driven": "証拠重視型",
@@ -57,7 +59,7 @@ def reasoning_note(seat: BeliefEngine, target: str, action: str) -> str:
             f"（余裕{outlook.margin:+}）"
         )
         if action == "vote":
-            if detail := outlook.fox_note():
+            if detail := outlook.fox_note(state):
                 notes.append(detail)
             notes.append(f"狐生存の重み{outlook.fox_weight:.1%}")
             risk = seat.fox_risk.get(target)
@@ -67,6 +69,9 @@ def reasoning_note(seat: BeliefEngine, target: str, action: str) -> str:
                     f"狐を残して最後の狼を吊る場合が{risk.last_wolf_with_fox:.1%}、"
                     f"狼が生存者の半数以上になる場合が{risk.parity:.1%}"
                 )
+        elif action == "divine" and state is not None:
+            if detail := outlook.discovery_note(state, target):
+                notes.append(detail)
         alternative = next((x for x in outlook.scenarios if x.wolves != outlook.wolves), None)
         if alternative:
             notes.append(f"別案は{alternative.wolves}狼・狐{alternative.fox}・狂{alternative.mad}")

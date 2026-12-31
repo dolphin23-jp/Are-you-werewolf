@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import product
-from math import exp, log
+from math import exp, expm1, log, log1p
 from typing import TYPE_CHECKING
 
 from app.ai.board_history import discussion, history
 from app.ai.board_signals import cut_signals, proposals, signals
 from app.ai.board_weights import CUT_LOGIT, WOLF_LOGITS
 from app.ai.execution_plan import Plan
+from app.ai.fox_discovery import Shift, shifts_after_peace
 from app.ai.fox_history import Execution, fox_history
 from app.ai.fox_risk import covered_survivors, linked_blacks, peace_signal, recent_peace
 from app.ai.progression_counts import BOARDS, FIRST_CUT
@@ -49,6 +50,7 @@ class Outlook:
     coverage: tuple[tuple[str, float], ...] = ()
     fox_executions: tuple[Execution, ...] = ()
     fox_bite_weight: float | None = None
+    shifts: tuple[Shift, ...] = ()
 
     @property
     def hold_for_fox(self) -> bool:
@@ -62,7 +64,7 @@ class Outlook:
             return sum(x.weight for x in self.scenarios if x.wolves == 1 and x.fox) >= 0.5
         return True
 
-    def fox_note(self) -> str:
+    def fox_note(self, state: GameState | None = None) -> str:
         """Private guidance and post-game review, never public speech."""
         parts = []
         if self.fox_bite_weight is not None:
@@ -77,7 +79,20 @@ class Outlook:
                 parts.append(
                     f"狐を処刑済みの重み{total:.1%}（うち{top.day}日目の処刑が{top.weight:.1%}）"
                 )
+        if state is not None and (detail := self.discovery_note(state)):
+            parts.append(detail)
         return "。".join(parts)
+
+    def discovery_note(self, state: GameState, target: str | None = None) -> str:
+        moves = (x for x in self.shifts if target is None or x.target == target)
+        move = max(moves, key=lambda x: x.strength, default=None)
+        if move is None:
+            return ""
+        return (
+            f"{move.day}日目の平和後、狼候補の{state.players[move.source].name}が"
+            f"{move.kind}を{state.players[move.previous].name}から"
+            f"{state.players[move.target].name}へ変更。狐を把握した可能性を考慮"
+        )
 
     @property
     def margin(self) -> int:
@@ -110,7 +125,8 @@ def estimate(
     # fox-dead story, including the allocation to individual executions.
     guard = Hypothesis(claims=(RoleCountAmong(alive, R.HUNTER, 1, 1),))
     dead_world = guard if peace else Hypothesis()
-    past = fox_history(state, solver, belief, dead_world)
+    shifts = shifts_after_peace(state, solver, belief)
+    past = fox_history(state, solver, belief, dead_world, shifts)
     fox_bias += past.survival_adjustment
     # The historical counts already include typical early divinations. Revisit
     # coverage when interpreting a peace or comparing the last two ropes.
@@ -120,6 +136,13 @@ def estimate(
     # weight as the pool of possible deaths approaches the survivor pool.
     fox_bias += min(1.0, (len(state.players) - n) / n) * log(uncovered)
     bonus = peace_signal(state, solver) if peace else 0.0
+    # Only today's pivot can explain last night. Scale the bite path,
+    # not the guard path, and don't stack correlated speakers.
+    fresh = max(
+        (x.strength for x in shifts if x.day == state.day and x.target in alive), default=0.0
+    )
+    if bonus and fresh:
+        bonus = log1p(expm1(bonus) * exp(fresh))
     fox_bias += bonus
     worlds = []
     for (w, f, c), count in zip(product((1, 2, 3), (0, 1), (0, 1)), BOARDS[n], strict=True):
@@ -202,6 +225,7 @@ def estimate(
         tuple(sorted(coverage.items())),
         past.posterior(fox),
         bite,
+        shifts,
     )
 
 
@@ -336,7 +360,7 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
         f"【非公開の進行仮説】残{o.wolves}狼・狐{fox}・狂{o.mad}。通常{o.ropes}吊り、"
         f"余裕{o.margin:+}（最悪{o.worst:+}）。"
     ]
-    if role not in (R.WEREWOLF, R.MADMAN, R.FOX) and (detail := o.fox_note()):
+    if role not in (R.WEREWOLF, R.MADMAN, R.FOX) and (detail := o.fox_note(state)):
         notes.append(detail + "。")
     alternative = next((x for x in o.scenarios if x.wolves != o.wolves), None)
     if alternative and role not in (R.WEREWOLF, R.MADMAN, R.FOX):

@@ -782,7 +782,17 @@ class BeliefEngine:
         self.links = {}
         if self.link_context:
             from app.ai.ballot_links import evaluate
+            from app.ai.fox_discovery import pressure
             from app.ai.reassessment import review
+
+            # Keep this hypothesis separate from base fox_scores. Feeding
+            # it back into estimate() would amplify it on every refresh.
+            outlook = self.link_context[0]
+            for target in {x.target for x in outlook.shifts} & set(self._alive_ids):
+                delta = outlook.fox_weight * pressure(outlook.shifts, target)
+                self.state.divine_utility_scores[target] += delta
+                if outlook.ropes > 1 and outlook.wolves < outlook.ropes:
+                    self.state.execution_utility_scores[target] += 0.8 * delta
 
             self.links = evaluate(ledger, self.state, self.traits, *self.link_context)
             for pid, reasons in self.links.items():

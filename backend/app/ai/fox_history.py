@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from math import exp, log
 
+from app.ai.fox_discovery import Shift, pressure
 from app.ai.reasoning.belief.state import PlayerBeliefState
 from app.ai.reasoning.solver.backend import BeliefSolver, Hypothesis, has_role
 from app.engine.roles import ROLE_DEFINITIONS, TOTAL_PLAYERS
@@ -44,7 +45,11 @@ class FoxHistory:
 
 
 def fox_history(
-    state: GameState, solver: BeliefSolver, belief: PlayerBeliefState, dead_world: Hypothesis
+    state: GameState,
+    solver: BeliefSolver,
+    belief: PlayerBeliefState,
+    dead_world: Hypothesis,
+    shifts: tuple[Shift, ...] = (),
 ) -> FoxHistory:
     """Replay recorded deaths, incorporating later reports and retractions.
 
@@ -94,6 +99,7 @@ def fox_history(
         elif medium and not any(medium.values()):
             score *= 1 + 0.25 * min(len(medium), 2)
         score *= exp(max(-1.0, min(1.0, belief.fox_scores.get(p, 0.0))))
+        score *= exp(pressure(shifts, p))
         candidates.append(Execution(day, p, score))
     # A single corpse can conceal a curse. Never redistribute its entire
     # share to executed players. Both overnight causes look identical.

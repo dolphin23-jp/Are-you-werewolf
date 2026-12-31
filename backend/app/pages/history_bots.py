@@ -491,7 +491,7 @@ class HistoryBots(Bots):
                 "target": target,
                 "action": action,
                 "reason": "・".join(dict.fromkeys(factors)),
-                "inference": reasoning_note(seat, target, action),
+                "inference": reasoning_note(seat, target, action, state),
             }
             if action == "vote":
                 facts = evidence[target]
