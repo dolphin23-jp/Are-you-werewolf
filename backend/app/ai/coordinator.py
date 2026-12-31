@@ -816,6 +816,12 @@ class AICoordinator:
         if not self.model_decides or self.reasoning is None:
             return None
         memo = self.reasoning.board_memo(state, player_id)
+        belief = self.reasoning.seats[player_id].belief
+        if state.phase == Phase.NIGHT and belief.verification.targets:
+            names = "、".join(state.players[p].name for p in sorted(belief.verification.targets))
+            memo += f"\n【夜の検証案】{names}。{belief.verification.reason}"
+        elif not self._conversational and belief.plan.targets:
+            memo += "\n" + self.reasoning.ballot_note(state, player_id)
         if self._conversational and state.phase in (Phase.DISCUSSION, Phase.VOTING, Phase.RUNOFF):
             memo += "\n" + review(
                 state,
@@ -3015,6 +3021,8 @@ class AICoordinator:
         if seat is not None:
             score = _night_utility(seat, action_type).get(target, 0.0)
             reason = f"{action_type}の評価値が最も高い対象は{target}({score:+.1f})。"
+            if target in seat.belief.verification.targets:
+                reason = seat.belief.verification.reason
         return NightActionOutput(target=target, reason=reason)
 
     def _belief_targets(self, player_id: str) -> list[str]:
@@ -3855,6 +3863,8 @@ class AICoordinator:
         if state.phase != Phase.NIGHT:
             return
 
+        if self._decides_in_code and self.reasoning is not None:
+            self.reasoning.refresh(state)
         if state.day == 0:
             if self._conversational:
                 await self._run_wolf_chat_round(controller, state)

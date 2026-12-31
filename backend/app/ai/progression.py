@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from app.ai.board_history import discussion, history
 from app.ai.board_signals import cut_signals, proposals, signals
 from app.ai.board_weights import CUT_LOGIT, WOLF_LOGITS
+from app.ai.execution_plan import Plan
 from app.ai.progression_counts import BOARDS, FIRST_CUT
 from app.ai.reasoning.belief.state import PlayerBeliefState, tiebreak
 from app.ai.reasoning.belief.traits import CognitiveTraits
@@ -163,19 +164,19 @@ def cut_now(
     return pressure >= threshold
 
 
-def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
-    solver = seat.solver
-    if solver is None or state.phase not in (Phase.DISCUSSION, Phase.VOTING, Phase.RUNOFF):
-        return ""
-    belief = seat.belief.state
-    t = seat.traits
-    o = estimate(state, solver, belief, t)
-    if not o:
-        return ""
-    role = state.players[pid].role
-    n = len(state.alive_ids())
+def seer_cut(
+    state: GameState,
+    pid: str,
+    solver: RoleSolver,
+    belief: PlayerBeliefState,
+    t: CognitiveTraits,
+    o: Outlook,
+) -> Plan:
+    """Use the same timing and credibility comparison for advice and voting."""
     claims = {c.player_id: c.claimed_role for c in state.co_declarations}
     seers = [p for p, r in claims.items() if r == R.SEER and state.players[p].alive]
+    if len(seers) < 2:
+        return Plan()
     first = not any(
         claims.get(d.player_id) == R.SEER and d.cause == DeathCause.EXECUTED
         for d in state.death_records
@@ -191,12 +192,57 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
     weak = sorted(
         (p for p in seers if p in legal),
         key=lambda p: (
-            belief.claim_trust.get(p, 0)
-            - belief.public_suspicion_scores.get(p, 0)
-            - min(2, calls.get(p, 0)) * 0.35 * t.conformity,
+            belief.claim_trust.get(p, 0) - min(2, calls.get(p, 0)) * 0.35 * t.conformity,
+            -belief.public_suspicion_scores.get(p, 0),
             tiebreak(pid, p),
         ),
     )
+
+    _, cut_calls = discussion(state, pid)
+    # A lone generic call is weaker evidence than a named execution proposal.
+    momentum = min(2, max(-2, cut_calls)) * (1.15 if abs(cut_calls) >= 2 else 0.52)
+    if against > pro and momentum > 0:
+        momentum *= 0.35
+    if cut_now(
+        state.day,
+        len(seers),
+        o.margin,
+        t,
+        first,
+        state=state,
+        advocacy=pro - against + momentum,
+        trust_gap=max((belief.claim_trust.get(p, 0) for p in seers), default=0)
+        - min((belief.claim_trust.get(p, 0) for p in seers), default=0),
+    ):
+        target = next(
+            (p for p in weak if any(possible(p, r) for r in (R.WEREWOLF, R.FOX, R.MADMAN))), None
+        )
+        if target:
+            return Plan(
+                frozenset({target}),
+                f"占い切りは{state.players[target].name}から検討。残りの真は決め打たない。",
+            )
+        return Plan(reason="真を切れないなら両視点の人外を探す。")
+    return Plan()
+
+
+def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
+    solver = seat.solver
+    if solver is None or state.phase not in (Phase.DISCUSSION, Phase.VOTING, Phase.RUNOFF):
+        return ""
+    belief = seat.belief.state
+    t = seat.traits
+    o = estimate(state, solver, belief, t)
+    if not o:
+        return ""
+    role = state.players[pid].role
+    n = len(state.alive_ids())
+    claims = {c.player_id: c.claimed_role for c in state.co_declarations}
+    seers = [p for p, r in claims.items() if r == R.SEER and state.players[p].alive]
+    legal = state.votable_ids(pid)
+
+    def possible(p: str, r: R) -> bool:
+        return solver.is_possible(o.world & has_role(p, r))
 
     def candidate(r: R) -> str:
         scores = belief.fox_scores if r == R.FOX else belief.public_suspicion_scores
@@ -223,11 +269,6 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
         notes.append(
             f"対抗案は残{alternative.wolves}狼・狐{alternative.fox}・狂{alternative.mad}。霊結果と過去票を照合し、根拠が崩れたら切り替える。"
         )
-    _, cut_calls = discussion(state, pid)
-    # A lone generic call is weaker evidence than a named execution proposal.
-    momentum = min(2, max(-2, cut_calls)) * (1.15 if abs(cut_calls) >= 2 else 0.52)
-    if against > pro and momentum > 0:
-        momentum *= 0.35
     urgent = 2 * o.wolves >= n - 2
     if state.phase == Phase.RUNOFF:
         notes.append("決選候補内で、最後の狼吊りと飽和の危険を比較。候補外には投票しない。")
@@ -250,6 +291,8 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
             if o.wolves == 1 and o.fox
             else "狼騙りを切る危険と真候補を吊る機会を比較。"
         )
+    elif (plan := getattr(seat.belief, "plan", Plan())).targets.intersection(legal):
+        notes.append(plan.reason)
     elif n == 4 and o.fox:
         notes.append("1狼1狐なら相互票と村票の分担で引き分けを提案。狂混じりに注意。")
     elif n <= 3 and o.fox:
@@ -270,26 +313,8 @@ def guidance(state: GameState, pid: str, seat: SeatReasoning) -> str:
             if o.fox_weight
             else "狐処理済み。狼狙い" + candidate(R.WEREWOLF) + "。"
         )
-    elif cut_now(
-        state.day,
-        len(seers),
-        o.margin,
-        t,
-        first,
-        state=state,
-        advocacy=pro - against + momentum,
-        trust_gap=max((belief.claim_trust.get(p, 0) for p in seers), default=0)
-        - min((belief.claim_trust.get(p, 0) for p in seers), default=0),
-    ):
-        target = next(
-            (p for p in weak if any(possible(p, r) for r in (R.WEREWOLF, R.FOX, R.MADMAN))), None
-        )
-        if target:
-            notes.append(
-                f"占い切りは{state.players[target].name}から検討。残りの真は決め打たない。"
-            )
-        else:
-            notes.append("真を切れないなら両視点の人外を探す。")
+    elif (cut := seer_cut(state, pid, solver, belief, t, o)).reason:
+        notes.append(cut.reason)
     elif len(seers) >= 2:
         notes.append(
             "占い切りを一日待ち両視点を追う。共通の人外候補がなければ今日決断。"

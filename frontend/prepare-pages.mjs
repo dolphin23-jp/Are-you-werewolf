@@ -14,7 +14,7 @@ for (const name of ["__init__.py", ...(await readdir("../backend/app/engine"))
   .filter((file) => file.endsWith(".py")).map((file) => "engine/" + file),
   "pages/__init__.py", "pages/bots.py", "pages/session.py", "pages/history_bots.py",
   "pages/phrasebook.py", "pages/phrases.py", "pages/dialogue.py", "pages/pack.py", "pages/counsel.py", "pages/voices.py",
-  "ai/board_signals.py", "ai/village.py", "ai/reasoning/belief/utility.py"]) {
+  "ai/execution_plan.py", "ai/board_signals.py", "ai/village.py", "ai/reasoning/belief/utility.py"]) {
   sources["app/" + name] = await readFile("../backend/app/" + name, "utf8");
 }
 // Only the pure scoring modules above run in the browser. The server package

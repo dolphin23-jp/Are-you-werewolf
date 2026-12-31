@@ -25,6 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from app.ai.execution_plan import Plan, verification_plan, village_plan
 from app.ai.reasoning.belief.corrections import (
     CorrectionStatus,
     CorrectionVerdict,
@@ -170,6 +171,8 @@ class BeliefEngine:
         self.state = PlayerBeliefState(
             player_id=player_id, perspective_id=perspective.perspective_id
         )
+        self.verification = Plan()
+        self.plan = Plan()
         self.review_note = ""
         self._seen:dict[str,int]={}
         self.links: dict[str, list[Link]] = {}
@@ -284,6 +287,8 @@ class BeliefEngine:
             self._derive_solver_facts(ledger, solver)
             self._derive_vote_evidence(ledger)
         self.link_context = None
+        self.verification = Plan()
+        self.plan = Plan()
         self.recompute(ledger, board=board, solver=solver)
 
     def synchronise_public_facts(
@@ -708,10 +713,40 @@ class BeliefEngine:
             and self._utility_inputs(ledger).actor_team == Team.VILLAGE
             and ledger.is_alive(self.state.player_id)
         ):
-            from app.ai.progression import estimate
+            from app.ai.progression import estimate, seer_cut
             from app.ai.reassessment import persuasion
 
             outlook = estimate(board, solver, self.state, self.traits)
+            if outlook and self._self_role is not None:
+                self.verification = verification_plan(board, self.state.player_id, self._self_role)
+                self.plan = village_plan(
+                    board,
+                    self.state.player_id,
+                    self._self_role,
+                    known_wolves=frozenset(
+                        p for p, c in certainties.items() if c == RoleCertainty.CONFIRMED
+                    ),
+                    nonwolves=frozenset(
+                        p for p, c in certainties.items() if c == RoleCertainty.EXCLUDED
+                    ),
+                    fox_possible=outlook.fox_weight > 0,
+                    one_wolf=outlook.wolves == 1 and bool(outlook.fox),
+                )
+                # With no spare execution, do not announce a seer cut and
+                # then vote on the untested black of that same claimant.
+                if (
+                    not self.plan.targets
+                    and outlook.margin <= 0
+                    and outlook.wolves >= 2
+                    and 2 * outlook.wolves < len(self._alive_ids) - 2
+                    and not board.runoff_candidates
+                    and not any(
+                        certainties.get(p) == RoleCertainty.CONFIRMED for p in self._alive_ids
+                    )
+                ):
+                    self.plan = seer_cut(
+                        board, self.state.player_id, solver, self.state, self.traits, outlook
+                    )
             if outlook:
                 self.link_context = (outlook, solver, persuasion(board, self.state, self.traits))
         self._switch_cost = self.traits.switching_cost
@@ -845,6 +880,10 @@ class BeliefEngine:
             self.state.alternative_target = None
             self.state.confidence = 0.0
             return
+        # Apply the plan before switching costs, without changing evidence or utility.
+        preferred = [item for item in eligible if item[0] in self.plan.targets]
+        if preferred:
+            eligible = preferred
         # Changing your mind should cost something, or a player flips on every
         # new scrap. How much it costs is what stubbornness means in practice.
         incumbent = self.state.current_execution_target

@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from collections import Counter
 
+from app.ai.execution_plan import verification_plan, village_plan
 from app.engine.game import GameController
 from app.engine.roles import RoleName as Role
 from app.engine.state import ChatChannel, ChatMessage, DeathCause
@@ -60,6 +61,8 @@ class Bots:
     def _night_target(
         self, pid: str, action: str, choices: list[str], claims: dict[str, Role]
     ) -> str:
+        if action in ("divine", "guard"):
+            choices = verification_plan(self.state, pid, self._role(pid)).shortlist(choices)
         if action == "divine":
             seen = {r.target_id for r in self.state.divine_records if r.seer_id == pid}
             fresh = [p for p in choices if p not in seen]
@@ -292,6 +295,7 @@ class Bots:
         agreed = self.team.vote(pid, choices)
         if agreed:
             return agreed
+        choices = village_plan(self.state, pid, self._role(pid)).shortlist(choices)
         # Use each player's public evidence, personal preferences and allies.
         # Pending ballots stay secret until the controller publishes the tally.
         state = self.state

@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
 from app.ai.board_signals import speakers
+from app.ai.execution_plan import verification_plan, village_plan
 from app.ai.reasoning.belief.utility import (
     RoleCertainty,
     UtilityInputs,
@@ -347,6 +348,12 @@ class HistoryBots(Bots):
         utility = _UTILITIES[action]
         scores = {p: utility(inputs, p) for p in choices}
         if action in ("divine", "guard"):
+            verify = verification_plan(state, pid, self._role(pid))
+            if verify.targets.intersection(choices):
+                choices = verify.shortlist(choices)
+                scores = {q: scores[q] for q in choices}
+                for q in choices:
+                    evidence[q].reasons.append(verify.reason)
             trusted = [p for p, score in inputs.claim_trust.items() if score >= 1]
             pool = choices.copy()
             rng.shuffle(pool)  # Equal historical priorities must not favour seat 0.
@@ -366,8 +373,15 @@ class HistoryBots(Bots):
                 previous = state.guard_records[-1].target_id
                 scores[previous] -= (repeated - 1) * 1.5
                 evidence[previous].reasons.append("連続護衛のため他の候補も比較")
+        plan_note = ""
         if action == "vote":
             self._vote_scores(inputs, scores, evidence)
+            if not self.team.vote(pid, choices):
+                plan = village_plan(state, pid, self._role(pid))
+                if plan.targets.intersection(choices):
+                    choices = plan.shortlist(choices)
+                    scores = {q: scores[q] for q in choices}
+                    plan_note = plan.reason
         if action == "attack":
             for p in inputs.fox_suspicion:
                 evidence[p].reasons.append("襲撃不成立のため再襲撃を慎重に判断")
@@ -393,8 +407,13 @@ class HistoryBots(Bots):
                     target = agreed
                     note = "仲間との票合わせを維持"
                     evidence[target].support.append(note)
+                elif plan_note and self.declared_votes.get(pid) not in scores:
+                    note = plan_note
+                    evidence[target].support.append(note)
                 else:
                     target, note = self._honor_vote(pid, target, scores)
+                    if plan_note:
+                        note = plan_note + note
             factors = evidence[target].reasons
             if note:
                 factors.append(note)

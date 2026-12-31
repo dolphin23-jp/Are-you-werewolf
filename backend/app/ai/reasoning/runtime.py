@@ -331,6 +331,7 @@ class ReasoningRuntime:
         eligible = [pid for pid in candidates if pid not in self._observers]
         if not eligible:
             eligible = list(candidates)
+        eligible = seat.belief.plan.shortlist(eligible)
         # The *same* salt the belief state uses to pick `current_execution_target`.
         # A different one here would let the stated candidate and the ballot
         # diverge purely from tie-breaking, which reads as a change of mind that
@@ -368,6 +369,8 @@ class ReasoningRuntime:
             return ""
         assert target is not None
         name = state.players[target].name
+        if target in seat.belief.plan.targets:
+            return f"【非公開の投票案】{name}。{seat.belief.plan.reason}反証があれば見直す。"
         stated = self.stated_target(player_id, state.day)
         change = (
             "前の主張から変えるなら、崩れた前提を公開情報で説明。"
@@ -392,6 +395,8 @@ class ReasoningRuntime:
         return f"【非公開の投票案】{name}。{reason}{change}確定扱いせず反証と比較。"
 
     def _vote_reason(self, seat: SeatReasoning, target_id: str) -> str:
+        if target_id in seat.belief.plan.targets:
+            return seat.belief.plan.reason
         for link in seat.belief.links.get(target_id, []):
             if link.delta > 0 and link.kind == "cover":
                 return f"{link.source}の白先{target_id}を囲い候補として見直す。"
@@ -423,6 +428,8 @@ class ReasoningRuntime:
             return None
         if seat is None:
             return eligible[0]
+        if action_type in ("divine", "guard"):
+            eligible = seat.belief.verification.shortlist(eligible)
         # One utility per action. Reusing suspicion for all three is what made
         # the seer re-divine the same seat and the wolves bite their own cover.
         scores = {
