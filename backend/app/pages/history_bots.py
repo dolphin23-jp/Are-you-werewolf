@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field, replace
 
 from app.ai.board_signals import speakers
 from app.ai.reasoning.belief.utility import (
@@ -19,6 +21,7 @@ from app.engine.game import GameController
 from app.engine.phases import Phase
 from app.engine.roles import ROLE_DEFINITIONS
 from app.engine.roles import RoleName as Role
+from app.engine.speech_events import RESULT_EVENT_TYPES, ROLE_EVENT_TYPES, SpeechEventType
 from app.engine.state import ChatMessage
 from app.pages.bots import Bots
 from app.pages.phrases import PhraseBook, render_line
@@ -31,24 +34,72 @@ _UTILITIES = {
 }
 
 
+@dataclass
+class _Evidence:
+    """Preserve the transcript's original reasons and the direction of each vote factor."""
+
+    reasons: list[str] = field(default_factory=list)
+    support: list[str] = field(default_factory=list)
+    opposition: list[str] = field(default_factory=list)
+
+    def add(self, text: str, favors: bool, detail: str = "") -> None:
+        self.reasons.append(text)
+        (self.support if favors else self.opposition).append(detail or text)
+
+
 class HistoryBots(Bots):
     def __init__(self, game: GameController, seed: int | None = None):
         super().__init__(game, seed)
         self.book = PhraseBook()
         self.choice_seed = seed if seed is not None else self.rng.getrandbits(64)
+        self.declared_votes: dict[str, str] = {}
+        self._events_at_declaration: dict[str, int] = {}
         # Contains private actions. Only export with the completed match.
         self.decisions: list[dict[str, str | int]] = []
+
+    def discussion(self) -> list[str]:
+        self.declared_votes.clear()
+        self._events_at_declaration.clear()
+        return super().discussion()
 
     def _custom_line(self, pid: str, target: str, reply: ChatMessage | None) -> str | None:
         return render_line(self, pid, target, reply)
 
-    def _assessment(self, pid: str) -> tuple[UtilityInputs, dict[str, list[str]]]:
+    def speak(self, player_id: str, reply: ChatMessage | None = None) -> None:
+        # The internal target of a question is not a public promise to vote.
+        before = len(self.state.chat_log)
+        start = len(self.book.sources) if self.book else 0
+        super().speak(player_id, reply)
+        target = self.plans.get(player_id)
+        if not target or len(self.state.chat_log) == before:
+            return
+        spoken = self.state.chat_log[-1]
+        sources = self.book.sources[start:] if self.book else []
+        if any(item["topic"] == "vote" for item in sources) or re.search(
+            re.escape(self._name(target)) + r"(?:さん)?(?:に投票(?:する|します)|に入れる|を吊る)",
+            spoken.content,
+        ):
+            self.declared_votes[player_id] = target
+            self._events_at_declaration[player_id] = len(self.state.speech_events)
+
+    def _calls(self, pid: str) -> dict[str, tuple[str, int]]:
+        calls = speakers(self.state, pid, revised=True)
+        # One voice, one proposal. The phrasebook includes polite ballot forms
+        # outside the text parser, e.g. Xさんに投票します。
+        for actor, target in self.declared_votes.items():
+            if actor != pid:
+                calls[actor] = (target, 1)
+        return calls
+
+    def _assessment(self, pid: str) -> tuple[UtilityInputs, dict[str, _Evidence]]:
         """Keep public pressure separate from what this particular seat knows."""
         state = self.state
         role = self._role(pid)
         allies = frozenset(self._allies(pid))
         alive = frozenset(state.alive_ids())
-        evidence: dict[str, list[str]] = defaultdict(list)
+        evidence: dict[str, _Evidence] = defaultdict(_Evidence)
+        # A madman prefers a trusted villager over a publicly suspected wolf.
+        follows_suspicion = role != Role.MADMAN
         suspicion: dict[str, float] = defaultdict(float)
         certainty: dict[str, RoleCertainty] = {}
         fox: dict[str, float] = {}
@@ -62,11 +113,10 @@ class HistoryBots(Bots):
             for attack in state.attack_records:
                 if attack.wolf_id == pid and not attack.succeeded and attack.target_id in alive:
                     fox[attack.target_id] = 0.8
-                    evidence[attack.target_id].append("襲撃不成立")
         elif role == Role.FREEMASON:
             for p in allies:
                 certainty[p] = RoleCertainty.EXCLUDED
-                evidence[p].append("共有相方")
+                evidence[p].add("自分の共有相方を保護", False)
         elif role == Role.SEER:
             for result in state.divine_records:
                 if result.seer_id == pid:
@@ -75,45 +125,70 @@ class HistoryBots(Bots):
                     certainty[target] = (
                         RoleCertainty.CONFIRMED if result.is_werewolf else RoleCertainty.EXCLUDED
                     )
-                    evidence[target].append("自分の占いで" + ("黒" if result.is_werewolf else "白"))
+                    evidence[target].add(
+                        "自分の占いで" + ("黒" if result.is_werewolf else "白"), result.is_werewolf
+                    )
 
         claims = {c.player_id: c.claimed_role for c in state.co_declarations}
         trust: dict[str, float] = {}
         for claimant, claim in claims.items():
             trust[claimant] = 0.35 if claim in (Role.SEER, Role.MEDIUM, Role.FREEMASON) else 0
-            evidence[claimant].append(ROLE_DEFINITIONS[claim].label_ja + "CO")
-        for pair in state.freemason_partner_claims:
-            if pair.confirmed:
-                for partner in (pair.claimant_id, pair.partner_id):
-                    trust[partner] = 1.0
-                    evidence[partner].append("相方確認済み")
+            evidence[claimant].reasons.append(ROLE_DEFINITIONS[claim].label_ja + "CO")
 
-        # A result published by another player is an allegation, not knowledge.
-        # A medium can independently check verdicts on an executed player.
+        # A unilateral claim cannot undermine a mutually identified pair.
+        pairs = [
+            (pair.claimant_id, pair.partner_id)
+            for pair in state.freemason_partner_claims
+            if pair.confirmed
+            and claims.get(pair.claimant_id) == claims.get(pair.partner_id) == Role.FREEMASON
+        ]
+        for pair in pairs:
+            for partner in pair:
+                if len(pairs) == 1:
+                    trust[partner] = 1.0
+                    evidence[partner].reasons.append("相方確認済み")
+                else:
+                    evidence[partner].add("対抗共有あり。相方確認だけでは真偽不明", False)
+
+        # Check the source before weighting any of their reports. A claimant
+        # cannot corroborate themselves with a repeated report or a proposal.
         medium = {r.target_id: r.is_werewolf for r in state.medium_records if r.medium_id == pid}
-        for r in state.public_result_claims:
+        reports = state.public_result_claims
+        for r in reports:
             if r.target_id in medium and medium[r.target_id] != r.is_werewolf:
                 trust[r.claimant_id] = -1.0
                 suspicion[r.claimant_id] += 3
-                evidence[r.claimant_id].append("自分の霊媒結果と矛盾")
-            if r.target_id not in alive:
-                continue
-            if r.target_id == pid and r.is_werewolf and role != Role.WEREWOLF:
+                evidence[r.claimant_id].add("自分の霊媒結果と矛盾", True)
+            elif r.target_id == pid and r.is_werewolf and role != Role.WEREWOLF:
+                trust[r.claimant_id] = -1.0
                 suspicion[r.claimant_id] += 3
-                evidence[r.claimant_id].append("自分に黒判定")
-            suspicion[r.target_id] += 2.1 if r.is_werewolf else -0.9
-            evidence[r.target_id].append("公開の" + ("黒判定" if r.is_werewolf else "白判定"))
+                evidence[r.claimant_id].add("自分に黒判定", follows_suspicion)
+        sources: set[tuple[str, str]] = set()
+        for r in reversed(reports):
+            author, target = r.claimant_id, r.target_id
+            if target not in alive or (author, target) in sources or trust.get(author, 0) < 0:
+                continue
+            sources.add((author, target))
+            suspicion[target] += 1.3 if r.is_werewolf else -0.7
+            verdict = "黒" if r.is_werewolf else "白"
+            evidence[target].add(
+                f"{self._name(author)}の{verdict}判定", r.is_werewolf == follows_suspicion
+            )
 
-        # Only explicit, unretracted proposals and resolved ballots are public.
+        # Several voices count, but a chorus alone should not outweigh
+        # independent results. Pending votes never enter this calculation.
         calls: Counter[str] = Counter()
         proposals: dict[str, list[str]] = defaultdict(list)
-        for speaker, (target, weight) in speakers(state, pid, revised=True).items():
+        for speaker, (target, weight) in self._calls(pid).items():
+            if (speaker, target) in sources or trust.get(speaker, 0) < 0:
+                continue
             calls[target] += weight
             proposals[target].append(self._name(speaker))
         for target, weight in calls.items():
-            suspicion[target] += min(3, weight) * 1.15
-            authors = "、".join(proposals[target])
-            evidence[target].append(f"{authors}の吊り提案")
+            suspicion[target] += min(3, weight) * 0.25
+            authors = "、".join(proposals[target][:3])
+            call = f"{authors}の吊り提案"
+            evidence[target].add(call, follows_suspicion, f"{call}（追随材料）")
         if state.vote_records:
             last = state.vote_records[-1]
             votes = Counter(
@@ -122,8 +197,10 @@ class HistoryBots(Bots):
                 if v.day == last.day and v.round == last.round
             )
             for target, count in votes.items():
-                suspicion[target] += min(count, 4) * 0.3
-                evidence[target].append(f"前回{count}票")
+                suspicion[target] += min(count, 4) * 0.12
+                evidence[target].add(
+                    f"前回{count}票", follows_suspicion, f"前回{count}票（票の集中）"
+                )
 
         inputs = UtilityInputs(
             actor_id=pid,
@@ -138,6 +215,119 @@ class HistoryBots(Bots):
             already_divined=frozenset(divined),
         )
         return inputs, evidence
+
+    def _exposed_ally(self, inputs: UtilityInputs) -> str | None:
+        """Allow one wolf to distance from an exposed partner, away from parity."""
+        pack = (inputs.ally_ids | {inputs.actor_id}) & inputs.alive_ids
+        if len(pack) < 2 or len(inputs.alive_ids) <= max(6, 2 * len(pack) + 1):
+            return None
+        calls = self._calls(inputs.actor_id)
+        for ally in sorted(pack):
+            # Only a public black report AND independent non-pack pressure
+            # justify the risk. A wolf cannot manufacture it with a fake CO.
+            accusers = {
+                r.claimant_id
+                for r in self.state.public_result_claims
+                if r.target_id == ally and r.is_werewolf and r.claimant_id not in pack
+            }
+            proponents = {
+                p
+                for p, (target, _) in calls.items()
+                if target == ally and p not in pack and p not in accusers
+            }
+            if accusers and len(proponents) >= 2:
+                eligible = sorted(pack - {ally})
+                rng = random.Random(f"{self.choice_seed}:{self.state.day}:{ally}:distance")
+                if rng.choice(eligible) == inputs.actor_id:
+                    return ally
+        return None
+
+    def _vote_scores(
+        self, inputs: UtilityInputs, scores: dict[str, float], evidence: dict[str, _Evidence]
+    ) -> None:
+        role = inputs.actor_role
+        plan = self.plans.get(inputs.actor_id)
+        exposed = self._exposed_ally(inputs) if role == Role.WEREWOLF else None
+        # Publicly targeting the most trusted town role is costly cover for
+        # wolves and foxes. Keep its full threat value for night decisions.
+        no_claims = replace(inputs, claimed_roles={})
+        shared_since = {
+            c.player_id: c.day
+            for c in self.state.co_declarations
+            if c.claimed_role == Role.FREEMASON
+        }
+        # Count past days, not forced repeats during a runoff. A vote cast
+        # before the target claimed shared is not evidence of a pattern.
+        repeats = role == Role.WEREWOLF and any(
+            v.voter_id == inputs.actor_id
+            and v.target_id in shared_since
+            and shared_since[v.target_id] <= v.day < self.state.day
+            for v in self.state.vote_records
+        )
+        for p in scores:
+            if role in (Role.WEREWOLF, Role.FOX):
+                base = execution_utility(no_claims, p)
+                if scores[p] > base:
+                    evidence[p].support.append("村の進行役を減らせる")
+                scores[p] = base + 0.2 * (scores[p] - base)
+            elif role == Role.MADMAN and inputs.claim_trust.get(p, 0) > 0:
+                evidence[p].support.append("信用された役職候補の誤処刑を狙う")
+            elif inputs.claim_trust.get(p, 0) > 0:
+                evidence[p].opposition.append("役職候補を失うおそれ")
+            if p == exposed:
+                scores[p] = 2.0 + inputs.public_suspicion.get(p, 0)
+                evidence[p].add("仲間に黒判定と複数の独立した吊り提案があり身内票", True)
+            if repeats and p in shared_since:
+                scores[p] -= 1.5
+                evidence[p].add("共有を繰り返し狙うと自分が疑われる", False)
+            if inputs.claim_trust.get(p) == 1 and not (
+                role == Role.SEER and inputs.wolf_certainty.get(p) == RoleCertainty.CONFIRMED
+            ):
+                scores[p] -= 8
+                evidence[p].add(
+                    "相方確認により通常は投票を避ける", False, "相方確認済みで対抗共有なし"
+                )
+            if p == plan:
+                scores[p] += 0.4
+                evidence[p].add("議論時の候補", True)
+
+    def _honor_vote(self, pid: str, proposed: str, scores: dict[str, float]) -> tuple[str, str]:
+        old = self.declared_votes.get(pid)
+        if self.state.phase == Phase.RUNOFF:
+            old = next(
+                (
+                    v.target_id
+                    for v in reversed(self.state.vote_records)
+                    if v.day == self.state.day and v.voter_id == pid
+                ),
+                old,
+            )
+            if old and old != proposed:
+                reason = "決選の対象外" if old not in scores else "同票のため候補を再評価"
+                return proposed, f"投票先変更 {self._name(old)}→{self._name(proposed)}（{reason}）"
+            return proposed, "決選でも同じ候補を支持" if old else ""
+        if not old:
+            return proposed, ""
+        change = f"投票先変更 {self._name(old)}→{self._name(proposed)}"
+        if old not in scores:
+            return proposed, f"{change}（投票対象外）"
+        if proposed != old and scores[proposed] > scores[old] + 0.75:
+            # A change needs new, relevant public information. A different
+            # tie-break, an unrelated CO, or a crowd repeating itself is not it.
+            start = self._events_at_declaration[pid]
+            for event in reversed(self.state.speech_events[start:]):
+                if not event.is_binding:
+                    continue
+                if event.event_type in RESULT_EVENT_TYPES and event.target_id in (old, proposed):
+                    return proposed, f"{change}（{self._name(event.actor_id)}の判定更新）"
+                if event.event_type in ROLE_EVENT_TYPES and event.actor_id in (old, proposed):
+                    return proposed, f"{change}（{self._name(event.actor_id)}のCO更新）"
+                if event.event_type == SpeechEventType.PARTNER_CLAIM and old in (
+                    event.actor_id,
+                    event.target_id,
+                ):
+                    return proposed, f"{change}（共有の相方申告）"
+        return old, "投票宣言を維持"
 
     def _choose(self, pid: str, choices: list[str], action: str) -> str:
         # Keep a seat's tie-breaks stable across repeated questions. Choosing a
@@ -154,46 +344,77 @@ class HistoryBots(Bots):
             ranked = priorities(self.state, pid, pool, trusted)
             for rank, p in enumerate(ranked):
                 scores[p] += 1.8 * (1 - rank / len(ranked))
-                evidence[p].append(f"夜の優先順位{rank + 1}位")
+                evidence[p].reasons.append(f"夜の優先順位{rank + 1}位")
         if action == "vote":
-            plan = self.plans.get(pid)
-            if plan in scores:
-                scores[plan] += 0.65
-                evidence[plan].append("議論時の候補")
+            self._vote_scores(inputs, scores, evidence)
+        if action == "attack":
+            for p in inputs.fox_suspicion:
+                evidence[p].reasons.append("襲撃不成立のため再襲撃を慎重に判断")
+            if self.pack_target in scores:
+                scores[self.pack_target] += 3.0
 
         # A late seer can run out of fresh targets. The engine still permits
         # another reading, so avoid choosing the first seat by an all-infinity tie.
+        note = ""
         if max(scores.values()) == float("-inf"):
             target = rng.choice(choices)
             factors = ["全員占い済み・再確認"]
         else:
-            # Vary close calls without overriding hard private evidence.
             target = max(choices, key=lambda p: scores[p] + rng.uniform(-1.1, 1.1))
-            factors = evidence[target]
-            if action == "vote" and inputs.actor_role == Role.WEREWOLF:
-                factors.append("仲間への投票" if target in inputs.ally_ids else "仲間を避ける")
-            if action == "vote" and inputs.actor_role == Role.MADMAN:
-                if inputs.claim_trust.get(target, 0) > 0:
-                    factors.append("信用のある役職候補を狙う")
-                elif inputs.public_suspicion.get(target, 0) < 0:
-                    factors.append("疑いの薄い人を狙う")
-            if action == "vote" and inputs.actor_role == Role.FOX:
-                factors.append("自分への票をそらす")
+            if action == "vote":
+                target, note = self._honor_vote(pid, target, scores)
+            factors = evidence[target].reasons
+            if note:
+                factors.append(note)
+            if action == "attack" and self.pack_target in scores:
+                if self.pack_target == target:
+                    factors.append("仲間の襲撃提案を採用")
+                else:
+                    factors.append(f"仲間の提案（{self._name(self.pack_target)}）より優先")
+            if action == "vote":
+                pressure = inputs.public_suspicion.get(target, 0)
+                if inputs.actor_role == Role.MADMAN:
+                    if pressure < 0 or inputs.claim_trust.get(target, 0) > 0:
+                        factors.append("信用のある相手の誤処刑を狙う")
+                elif inputs.actor_role == Role.WEREWOLF:
+                    if target not in inputs.ally_ids:
+                        factors.append("仲間以外を候補に選択")
+                    elif state.phase == Phase.RUNOFF:
+                        factors.append("決選で仲間に投票")
+                if pressure > 0 and inputs.actor_role != Role.MADMAN:
+                    factors.append("疑いが投票を後押し")
+                elif pressure < 0 and inputs.actor_role != Role.MADMAN:
+                    factors.append("白寄りの材料は投票を抑制")
             if not factors:
-                factors = ["初夜の抽選" if not self.state.day else "公開の材料なし・抽選"]
+                factors = ["初夜の抽選" if not state.day else "材料が拮抗し同程度の候補から選択"]
 
         if state.phase in (Phase.NIGHT, Phase.VOTING, Phase.RUNOFF):
-            self.decisions.append(
-                {
-                    "day": state.day,
-                    "phase": state.phase.value,
-                    "round": state.vote_round if action == "vote" else 0,
-                    "actor": pid,
-                    "target": target,
-                    "action": action,
-                    "reason": "・".join(dict.fromkeys(factors)),
-                }
-            )
+            decision: dict[str, str | int] = {
+                "day": state.day,
+                "phase": state.phase.value,
+                "round": state.vote_round if action == "vote" else 0,
+                "actor": pid,
+                "target": target,
+                "action": action,
+                "reason": "・".join(dict.fromkeys(factors)),
+            }
+            if action == "vote":
+                facts = evidence[target]
+                if target in inputs.ally_ids and inputs.actor_role == Role.WEREWOLF:
+                    facts.opposition.append("仲間を失う危険")
+                if not note:
+                    if len(choices) == 1:
+                        note = "投票できる候補は一人"
+                    elif scores[target] <= max(s for p, s in scores.items() if p != target):
+                        note = "候補が拮抗し、個人の選好で決定"
+                    else:
+                        note = "他の候補と比較して最も優先"
+                decision.update(
+                    support="・".join(dict.fromkeys(facts.support)) or "明確な支持材料なし",
+                    opposition="・".join(dict.fromkeys(facts.opposition)) or "明確な反対材料なし",
+                    judgment=f"{note}。{self._name(target)}に投票",
+                )
+            self.decisions.append(decision)
         return target
 
     def _suspect(self, pid: str, choices: list[str]) -> str:

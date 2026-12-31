@@ -79,3 +79,13 @@
 @media (max-height: 620px) {
   .screen.pages-welcome::before { display: none; }
 }
+.pages-review dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.pages-review dt { color: var(--gold); }
+.pages-review dd { margin: 0; }

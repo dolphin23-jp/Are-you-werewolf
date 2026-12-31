@@ -270,6 +270,13 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
   };
   const latest = channelMessages.at(-1);
   const waiting = awaiting && !view.discussion_paused;
+  const complete = import.meta.env.MODE === "pages" && view.phase === "discussion" &&
+    view.discussion_progress.total > 0 &&
+    view.discussion_progress.spoken >= view.discussion_progress.total;
+  const notice = tab === "public" && view.mock_notice;
+  const packChoices = view.mock_mode === "history" && tab === "wolf" && isAlive
+    ? view.players.filter((p) => p.alive && p.player_id !== view.your_player_id && !view.allies.includes(p.player_id))
+    : [];
   const channel = CHANNEL_NAMES[tab];
   const privateChat = tab !== "public";
 
@@ -395,6 +402,9 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
                   <span className="chat-message__body">
                     <MessageBody content={m.content} onReference={jumpToMessage} />
                   </span>
+                  {notice && notice.message_id === m.message_id && (
+                    <small className="claim-feedback" role="status">手帳に反映&#x3000;{notice.text}</small>
+                  )}
                   <button
                     className="chat-message__reply-button"
                     type="button"
@@ -446,9 +456,25 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
       )}
 
       <div className="chat-panel__input">
+        {packChoices.length > 0 && (
+          <label className="pack-choice">襲撃の相談
+            <select value="" disabled={sending || Boolean(draft)} onChange={(e) => {
+              if (e.target.value) updateDraft({ text: e.target.value, replies: [] });
+            }}>
+              <option value="">{draft ? "下書きあり" : "提案を下書き"}</option>
+              {packChoices.map((p) => <option key={p.player_id} value={`襲撃先：${p.name}`}>{p.name}</option>)}
+              <option value="襲撃先を撤回します。">提案を撤回</option>
+            </select>
+          </label>
+        )}
         {view.phase === "discussion" && isAlive && (
           <div className="discussion-controls">
-            {view.discussion_paused ? (
+            {complete ? (
+              <>
+                <strong role="status">全員の発言が終了しました</strong>
+                <button className="btn" type="button" disabled>次の1発言</button>
+              </>
+            ) : view.discussion_paused ? (
               <>
                 <strong>AI議論は一時停止中です</strong>
                 <button className="btn" type="button" disabled={controlling} onClick={() => void handleDiscussionControl("step")}>
@@ -534,9 +560,12 @@ export function ChatPanel({ expanded = true, onExpand, focusMessage, onInspect }
             {multipleChannels ? channel : "チャット"}
           </span>
           <span id="chat-preview" className="chat-dock__preview">
-            {latest ? <><b>{playerNames[latest.author_id] ?? latest.author_id}</b> {latest.content}</> : "まだ発言はありません"}
+            {notice && latest?.message_id === notice.message_id
+              ? <b role="status">手帳に反映&#x3000;{notice.text}</b>
+              : latest ? <><b>{playerNames[latest.author_id] ?? latest.author_id}</b> {latest.content}</> : "まだ発言はありません"}
           </span>
-          {view.phase === "discussion" && view.discussion_paused && <span className="chat-dock__alert">一時停止中</span>}
+          {complete ? <span className="chat-dock__alert">発言終了</span>
+            : view.phase === "discussion" && view.discussion_paused && <span className="chat-dock__alert">一時停止中</span>}
           {waiting && <span className="chat-dock__alert" role="status">あなたの番 {waitRemaining}秒</span>}
           {view.phase === "discussion" && view.pending_questions.length > 0 && <span className="chat-dock__alert">質問 {view.pending_questions.length}</span>}
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">

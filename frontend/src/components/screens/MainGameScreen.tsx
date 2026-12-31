@@ -14,7 +14,7 @@ import { DebugPanel } from "../panels/DebugPanel";
 import { GameOverScreen } from "./GameOverScreen";
 import { useGameStore } from "../../state/gameStore";
 
-type Overlay = "journal" | "role" | "advance" | { player: string };
+type Overlay = "tally" | "journal" | "role" | "advance" | { player: string };
 
 function announcement(view: GameView) {
   const morning = view.phase === "dawn";
@@ -24,6 +24,26 @@ function announcement(view: GameView) {
     .map((p) => p.name).join("、");
   if (morning) return names ? `${names} が犠牲になりました` : "昨夜の犠牲者はいません";
   return names ? `${names} が処刑されました` : "処刑された人はいません";
+}
+
+function VoteBreakdown({ view }: { view: GameView }) {
+  const names = new Map(view.players.map((p) => [p.player_id, p.name]));
+  const votes = view.vote_history.filter((v) => v.day === view.day);
+  return <>
+    {[...new Set(votes.map((v) => v.round))].reverse().map((round) => {
+      const counts = new Map<string, string[]>();
+      for (const vote of votes.filter((v) => v.round === round)) {
+        const voters = counts.get(vote.target_id) ?? [];
+        voters.push(names.get(vote.voter_id) ?? vote.voter_id);
+        counts.set(vote.target_id, voters);
+      }
+      return <section className="tally-round" key={round}>
+        <h3>{round === 1 ? "初回投票" : `決選投票（${round}回目）`}</h3>
+        {[...counts.entries()].sort((a, b) => b[1].length - a[1].length).map(([id, voters]) =>
+          <p key={id}><strong>{names.get(id)}&#x3000;{voters.length}票</strong><br />{voters.join("、")}</p>)}
+      </section>;
+    })}
+  </>;
 }
 
 function Icon({ book = false }: { book?: boolean }) {
@@ -81,6 +101,8 @@ export function MainGameScreen() {
   const selected = selection?.turn === turn ? selection : undefined;
   const alive = view.players.filter((p) => p.alive).length;
   const { phase, day } = view;
+  const spectating = import.meta.env.MODE === "pages" &&
+    view.players.some((p) => p.player_id === view.your_player_id && !p.alive);
   // The engine increments the day at the start of discussion, after dawn.
   const displayDay = phase === "dawn" ? day + 1 : day;
 
@@ -108,7 +130,10 @@ export function MainGameScreen() {
         </div>
         <div className="top-group">
           {phase === "discussion" && <button type="button" className="tool advance" disabled={busy}
-            onClick={() => setOverlay("advance")}>投票へ<span>進む</span> ›</button>}
+            onClick={() => spectating ? void runAction(endDiscussion) : setOverlay("advance")}
+            title={spectating ? "残りのAI発言をすべて処理して投票結果まで進めます" : undefined}>
+            {spectating ? "早送り" : <>投票へ<span>進む</span></>} ›
+          </button>}
         </div>
       </header>
       <div className="council-alerts">
@@ -125,6 +150,8 @@ export function MainGameScreen() {
               onClick={() => void runAction(phase === "dawn" ? startDiscussion : startNight)}>
               {busy ? "進行中…" : phase === "dawn" ? "議論を始める" : "夜へ進む"}
             </button>
+            {phase === "vote_result" && <button type="button" className="tally-link"
+              onClick={() => { setOverlay("tally"); }}>投票の内訳を見る</button>}
           </div>}
         {phase === "discussion" && <p className="waiting-text">発言を待っています…</p>}
       </RoundTable>
@@ -133,9 +160,11 @@ export function MainGameScreen() {
         <ChatPanel expanded={expanded} onExpand={setExpanded} focusMessage={focusMessage} onInspect={inspect} />
       </div>
       {overlay && <Sheet title={
+        overlay === "tally" ? `${day}日目の投票結果` :
         overlay === "journal" ? "推理手帳" : overlay === "role" ? "自分の役職" :
           overlay === "advance" ? "議論を終了しますか？" : "参加者の記録"
       } onDismiss={() => setOverlay(null)}>
+        {overlay === "tally" && <VoteBreakdown view={view} />}
         {overlay === "role" && <RolePanel />}
         {overlay === "journal" && <>
           <COPanel onMessage={openMessage} />

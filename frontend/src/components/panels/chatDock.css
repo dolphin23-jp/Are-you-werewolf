@@ -157,6 +157,12 @@
   .chat-dock .tab, .chat-dock .btn { padding-inline: 7px; font-size: 13px; }
   .chat-dock .chat-composer .btn { min-width: 58px; }
 }
+@media (orientation: landscape) and (max-width: 700px) and (max-height: 440px) {
+  .chat-dock .chat-dock__bar { gap: 5px; }
+  .chat-dock__channel svg { display: none; }
+  .chat-dock__preview { padding-left: 5px; }
+  .chat-dock__alert { font-size: 11px; padding: 2px 3px; }
+}
 @media (max-height: 540px) {
   .chat-panel.chat-dock--open { height: 84dvh; gap: 4px; padding-block: 5px; }
   .chat-dock .chat-panel__input { max-height: 40px; }
@@ -164,3 +170,22 @@
   .chat-dock .chat-panel__log { min-height: 54px; }
   .chat-dock.chat-dock--open { overflow: auto; }
 }
+
+.chat-dock .claim-feedback { display: block; color: var(--accent); margin-top: 4px; }
+.pack-choice { display: flex; align-items: center; font-size: 13px; gap: 10px; }
+.pack-choice select {
+  color: var(--text); background: #171924; padding: 5px 8px;
+  border-radius: 6px; border: 1px solid var(--border); font-size: 16px;
+}
+.claim-confirm {
+  border: 1px solid var(--brass); border-radius: 8px; padding: 10px;
+  position: sticky; top: 0; background: #172131; z-index: 1;
+}
+.claim-confirm p { margin: 0 0 8px; }
+.claim-confirm button + button { margin-left: 8px; }
+.tally-link {
+  background: transparent; color: var(--gold); border: 0; text-decoration: underline;
+  text-underline-offset: 3px; min-height: 32px; cursor: pointer; font-size: 14px;
+}
+.tally-round p { color: var(--text-dim); margin: 10px 0; overflow-wrap: anywhere; }
+.tally-round strong { color: var(--gold); }

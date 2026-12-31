@@ -136,6 +136,8 @@ export interface VoteRecordEntry {
 export interface GameView {
   mock_mode?: "history";
   mock_seed?: number;
+  mock_proposal?: string | null;
+  mock_notice?: { message_id: string; text: string } | null;
   session_id: string;
   phase: Phase;
   day: number;
@@ -195,6 +197,9 @@ export interface DebugView {
     actor: string;
     target: string;
     reason: string;
+    support?: string;
+    opposition?: string;
+    judgment?: string;
   }[];
   session_id: string;
   phase: Phase;

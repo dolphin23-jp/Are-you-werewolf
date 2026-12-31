@@ -66,7 +66,13 @@ function DecisionReview({ view }: { view: GameView }) {
                   {item.action === "vote" && item.round > 1 && `（${item.round}回目）`}
                 </strong>
                 {names[item.actor] ?? item.actor} → {names[item.target] ?? item.target}
-                <p>{item.reason}</p>
+                {item.action === "vote" && item.judgment ? (
+                  <dl>
+                    <dt>支持材料</dt><dd>{item.support || "なし"}</dd>
+                    <dt>反対材料</dt><dd>{item.opposition || "なし"}</dd>
+                    <dt>最終判断</dt><dd>{item.judgment}</dd>
+                  </dl>
+                ) : <p>{item.reason}</p>}
               </li>
             ))}
           </ul>

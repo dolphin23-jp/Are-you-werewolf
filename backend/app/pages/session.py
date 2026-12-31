@@ -13,13 +13,15 @@ from secrets import randbelow, token_hex
 from time import monotonic
 from typing import Any
 
+from app.ai.board_signals import speakers
 from app.engine.game import GameController, PlayerSpec
 from app.engine.phases import Phase
-from app.engine.roles import RoleAssigner, RoleName
+from app.engine.roles import ROLE_DEFINITIONS, RoleAssigner, RoleName
 from app.engine.speech_events import current_role_claim
 from app.engine.state import ChatMessage
 from app.pages.bots import Bots
 from app.pages.history_bots import HistoryBots
+from app.pages.pack import consult_pack
 
 HUMAN = "p0"
 AI_NAMES = (
@@ -55,24 +57,43 @@ _CLAIMS = {
 }
 
 
-def _record_claims(game: GameController, text: str, source: str) -> None:
+def _clear_results(game: GameController, source: str, target: str | None = None) -> None:
+    """Keep the speech history but remove withdrawn evidence from the live board."""
+    for result in game.state.public_result_claims:
+        if result.claimant_id == HUMAN and (target is None or result.target_id == target):
+            game.retract_public_result(HUMAN, result.result_type, result.target_id, source)
+
+
+def _record_claims(game: GameController, text: str, source: str) -> str | None:
     """Accept explicit declarations, not discussion about another player's CO."""
     text = text.replace("ＣＯ", "CO").replace("ｃｏ", "CO")
-    if re.fullmatch(r"CO(?:を)?撤回(?:します)?[。！!]*", text, re.I):
+    active = current_role_claim(game.state.speech_events, HUMAN)
+    if re.fullmatch(
+        r"(?:占い師?|霊媒師?|共有者?|狩人)?CO(?:を|は)?"
+        r"(?:撤回(?:します|する)?|取り消(?:し|す|します))[。！!]*",
+        text,
+        re.I,
+    ):
+        _clear_results(game, source)
         game.retract_co(HUMAN, source)
-        return
+        return "COと判定を撤回"
     claim = re.match(
         r"^(?:私|僕|俺)?(?:は)?(占い師?|霊媒師?|共有者?|狩人)\s*"
         r"(?:CO(?:します|です)?|です)(?:$|[\s、。！!,：:]+)",
         text,
         re.I,
     )
+    notes = []
     if claim:
-        game.co(HUMAN, _CLAIMS[claim[1]], source)
+        role = _CLAIMS[claim[1]]
+        if active and active.role != role:
+            _clear_results(game, source)
+        game.co(HUMAN, role, source)
+        notes.append(ROLE_DEFINITIONS[role].label_ja + "CO")
         text = text[claim.end() :]
-    active = current_role_claim(game.state.speech_events, HUMAN)
+        active = current_role_claim(game.state.speech_events, HUMAN)
     if active is None:
-        return
+        return None
     for pid, player in game.state.players.items():
         if pid == HUMAN:
             continue
@@ -80,14 +101,35 @@ def _record_claims(game: GameController, text: str, source: str) -> None:
         if active.role == RoleName.FREEMASON:
             if re.match(rf"^相方(?:は|[:：])?\s*{name}(?:です)?(?:$|[\s、。！!])", text):
                 game.claim_freemason_partner(HUMAN, pid, source)
+                notes.append("相方 " + player.name)
         elif active.role in (RoleName.SEER, RoleName.MEDIUM):
+            if re.fullmatch(
+                rf"(?:先ほどの|さっきの)?{name}(?:への|の|は)(?:占い|霊媒)?(?:判定|結果|白|黒)"
+                r"(?:を|は)?(?:撤回(?:します|する)?|取り消(?:し|す|します))[。！!]*",
+                text,
+            ):
+                _clear_results(game, source, pid)
+                notes.append(player.name + "の判定を撤回")
+                continue
+            verb = "占い" if active.role == RoleName.SEER else "霊媒"
+            action = "占って" if active.role == RoleName.SEER else "霊媒して"
             verdict = re.search(
-                rf"(?:^|[、。\s])(?:占い結果|霊媒結果|結果)?[:：\s]*{name}"
-                r"(?:は|が|[:：])?\s*(白|黒|○|●)(?:です|でした)?(?:$|[、。\s！!])",
+                rf"(?:^|[、。\s])(?:{verb}結果|結果|訂正)?[:：、\s]*"
+                rf"(?:(?:昨夜|昨日|今朝)(?:は|の)?[、\s]*)?{name}"
+                rf"(?:(?:を)?{action}|は|が|[=：:、])?\s*(白|黒|○|●)"
+                r"(?:です|でした|だった|だ)?(?:$|[、。\s！!])",
                 text,
             )
             if verdict:
-                game.public_result(HUMAN, active.role, pid, verdict[1] in ("黒", "●"), source)
+                black = verdict[1] in ("黒", "●")
+                game.public_result(HUMAN, active.role, pid, black, source)
+                notes.append(player.name + ("は黒" if black else "は白"))
+    return "・".join(notes) or None
+
+
+def _proposal(game: GameController) -> str | None:
+    current = speakers(game.state, "", revised=True).get(HUMAN)
+    return current[0] if current else None
 
 
 class _Session:
@@ -106,6 +148,7 @@ class _Session:
         self.game = GameController(self.id, specs, seed)
         self.bots = HistoryBots(self.game, seed) if mode == "history" else Bots(self.game, seed)
         self.questions: dict[str, ChatMessage] = {}
+        self.notice: dict[str, str] | None = None
         self.human = self.game.state.players[HUMAN]
         self.speakers: list[str] = []
         self.spoken = 0
@@ -116,6 +159,8 @@ class _Session:
     def _night(self, now: float) -> None:
         self.bots.night()
         state = self.game.state
+        if isinstance(self.bots, HistoryBots) and self.game.alpha_wolf_id != HUMAN:
+            self.bots.pack_target = None
         needs_action = self.human.role == RoleName.SEER or (
             state.day > 0
             and (self.human.role == RoleName.HUNTER or self.game.alpha_wolf_id == HUMAN)
@@ -126,6 +171,11 @@ class _Session:
 
     def _discuss(self, now: float) -> None:
         self.game.start_discussion()
+        # This day's discussion and first ballot must use the same tie-breaks,
+        # even after a runoff the previous day.
+        self.game.state.vote_round = 1
+        self.game.state.runoff_candidates = []
+        self.notice = None
         self.speakers = self.bots.discussion()
         self.spoken = 0
         self.paused = self.waiting = False
@@ -147,6 +197,11 @@ class _Session:
     def _end_discussion(self, now: float) -> None:
         if self.game.state.phase != Phase.DISCUSSION:
             raise ValueError("議論中ではありません")
+        # Spectator fast-forward skips delays only. Drain exactly the speeches
+        # that the timed path would have executed, including public claims.
+        if not self.human.alive:
+            while self.spoken < len(self.speakers):
+                self._speak(now)
         self.game.end_discussion()
         self.questions.clear()
         self.speakers = []
@@ -194,23 +249,34 @@ class _Session:
         )
         if isinstance(self.bots, HistoryBots):
             view.update(mock_mode="history", mock_seed=self.seed)
+            if state.phase == Phase.DISCUSSION and self.human.alive:
+                view.update(mock_proposal=_proposal(self.game), mock_notice=self.notice)
         return view
 
     def _queue_question(self, message: ChatMessage) -> None:
         """Give the addressee a reply even after the last scheduled speech."""
-        if not re.search(r"[?？]", message.content):
+        if not re.search(
+            r"[?？]|(?:教えて|聞かせて|説明して|答えて|聞きたい|知りたい|どう思う)"
+            r"(?:ください|ほしい|です|くれ|下さい|ほしいです)?[。！!]*$",
+            message.content,
+        ):
             return
         state = self.game.state
         living = [p for p in state.alive_ids() if p != HUMAN]
+        # Explicit @mention, then the quoted speaker, then a greeting. The
+        # first name in the question may be the subject of a quoted verdict.
+        text = message.content
         target = next(
-            (p for p in living if message.content.lstrip("@＠").startswith(self.names[p])),
+            (p for p in living if text.startswith(("@" + self.names[p], "＠" + self.names[p]))),
             None,
         )
-        if not target and message.reply_to:
+        if target is None and message.reply_to:
             target = next(
                 (m.author_id for m in reversed(state.chat_log) if m.message_id == message.reply_to),
                 None,
             )
+        if target is None:
+            target = next((p for p in living if text.startswith(self.names[p])), None)
         if target is None or target not in living:
             return
         # Coalesce rapid follow-ups per addressee without consuming a scheduled
@@ -227,15 +293,30 @@ class _Session:
             raise ValueError("発言は1〜1500文字で入力してください")
         if channel == "public" and self.game.state.phase != Phase.DISCUSSION:
             raise ValueError("全体チャットは議論中のみ使えます")
+        mock = isinstance(self.bots, HistoryBots)
+        before = _proposal(self.game) if mock and channel == "public" else None
         source = self.game.chat(
             HUMAN, content, channel, body.get("reply_to"), body.get("quote"), body.get("references")
         )
         if channel == "public":
-            _record_claims(self.game, content, source)
-            if isinstance(self.bots, HistoryBots):
+            note = _record_claims(self.game, content, source)
+            if mock:
+                after = _proposal(self.game)
+                if before != after:
+                    note = f"吊り提案 → {self.names[after]}" if after else "吊り提案を撤回"
+                if note and "撤回" in note:
+                    # Suppress stale generic replies. Direct questions have their own queue.
+                    self.bots.answered.update(
+                        m.message_id
+                        for m in self.game.state.chat_log
+                        if m.author_id == HUMAN and m.day == self.game.state.day
+                    )
+                self.notice = {"message_id": source, "text": note} if note else None
                 self._queue_question(self.game.state.chat_log[-1])
             self.waiting = False
             self.due = now + TURN_SECONDS
+        elif channel == "wolf" and isinstance(self.bots, HistoryBots):
+            consult_pack(self.bots, self.game.state.chat_log[-1])
         return source
 
     def dispatch(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -283,6 +364,8 @@ class _Session:
             self._night(now)
         elif action == "night-action":
             game.submit_night_action(HUMAN, body["action_type"], body["target_id"])
+            if isinstance(self.bots, HistoryBots):
+                self.bots.pack_target = None
             game.resolve_night()
             self.due = now + SPECTATOR_SECONDS
         elif action == "resolve-night":
@@ -297,7 +380,11 @@ class _Session:
         elif action == "chat":
             return {"ok": True, "message_id": self._chat(body, now)}
         elif action == "co":
-            game.co(HUMAN, body["claimed_role"])
+            active = current_role_claim(state.speech_events, HUMAN)
+            role = RoleName(body["claimed_role"])
+            if active and active.role != role:
+                _clear_results(game, "")
+            game.co(HUMAN, role)
         elif action == "vote":
             game.vote(HUMAN, body["target_id"])
             self._resolve_votes(now)

@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ROLE_LABELS, type GameView } from "../../api/types";
 import { Portrait } from "./Portrait";
-import { seating } from "./seating";
+import { seating, speechLayout } from "./seating";
 
 interface Props {
   view: GameView;
@@ -18,15 +18,21 @@ function useSpeech(view: GameView) {
     : [];
   const [cursor, setCursor] = useState(0);
   const last = messages.length - 1;
-  const index = Math.min(last, Math.max(cursor, last - 3));
+  const index = view.discussion_paused ? last : Math.min(last, Math.max(cursor, last - 3));
   const id = messages[index]?.message_id;
   useEffect(() => {
     if (!id) return;
+    // A manual step is an explicit request to see that exact line now.
+    // Also skip the old backlog when automatic play resumes.
+    if (view.discussion_paused) {
+      setCursor(index);
+      return;
+    }
     // Keep the current line for three seconds. If nothing else has arrived
     // the last message remains visible until the next speaker starts.
     const timeout = window.setTimeout(() => setCursor(index + 1), 3000);
     return () => window.clearTimeout(timeout);
-  }, [id, index]);
+  }, [id, index, view.discussion_paused]);
   return messages[index];
 }
 
@@ -52,58 +58,60 @@ export function RoundTable({ view, onInspect, onMessage, children }: Props) {
   const speaker = latest
     ? players.findIndex((p) => p.player_id === latest.author_id) : -1;
   const from = seats[speaker];
-  const bubbleWidth = Math.min(365, rx * 1.17);
-  const dx = from ? from.x * Math.min(.42, Math.max(0, .89 - (bubbleWidth + size + 16) / (2 * rx))) : 0;
-  const dy = from ? from.y * Math.min(.45, Math.max(0, .9 - (size + 142) / (2 * ry))) : 0;
+  const bubble = speechLayout(rx, ry, size, from);
 
   return (
-    <div className="table-stage" ref={stage}>
-      <div className="table-origin">
-        <div className="table-wood" style={{ width: rx * 1.96, height: ry * 1.96 }} />
-        {players.map((player, i) => {
-          const { player_id: id, name, alive } = player;
-          const me = id === view.your_player_id;
-          const role = view.co_declarations.find((c) => c.player_id === id)?.claimed_role;
-          const { x, y } = seats[i];
-          const diameter = size * (1 + .065 * y / ry);
-          const typing = view.phase === "discussion" && view.typing_player_ids?.includes(id);
-          return (
-            <button
-              type="button" key={id} className="seat"
-              aria-label={`${name}${me ? "（あなた）" : ""}・${alive ? "生存" : "死亡"}の詳細`}
-              data-alive={alive} data-me={me} data-speaking={speaker === i}
-              style={{ left: x, top: y, width: diameter, height: diameter }}
-              onClick={() => onInspect(id)}
-            >
-              <Portrait playerId={id} className="seat-face" />
-              <span className="seat-name">{name}</span>
-              {!alive ? <span className="seat-status">†</span>
-                : typing ? <span className="seat-status typing">•••</span>
-                : role ? <span className="seat-status" title={ROLE_LABELS[role] + "CO"}>{ROLE_LABELS[role][0]}CO</span>
-                : null}
+    <>
+      <div className="table-stage" ref={stage}>
+        <div className="table-origin">
+          <div className="table-wood" style={{ width: rx * 1.96, height: ry * 1.96 }} />
+          {players.map((player, i) => {
+            const { player_id: id, name, alive } = player;
+            const me = id === view.your_player_id;
+            const role = view.co_declarations.find((c) => c.player_id === id)?.claimed_role;
+            const { x, y } = seats[i];
+            const diameter = size * (1 + .065 * y / ry);
+            const typing = view.phase === "discussion" && view.typing_player_ids?.includes(id);
+            return (
+              <button
+                type="button" key={id} className="seat"
+                aria-label={`${name}${me ? "（あなた）" : ""}・${alive ? "生存" : "死亡"}の詳細`}
+                data-alive={alive} data-me={me} data-speaking={speaker === i}
+                style={{ left: x, top: y, width: diameter, height: diameter }}
+                onClick={() => onInspect(id)}
+              >
+                <Portrait playerId={id} className="seat-face" />
+                <span className="seat-name">{name}</span>
+                {!alive ? <span className="seat-status">†</span>
+                  : typing ? <span className="seat-status typing">•••</span>
+                  : role ? <span className="seat-status" title={ROLE_LABELS[role] + "CO"}>{ROLE_LABELS[role][0]}CO</span>
+                  : null}
+              </button>
+            );
+          })}
+          {from && latest && (
+            <button type="button" key={latest.message_id} className="table-speech"
+              data-format={bubble.format}
+              style={{ left: bubble.x, top: bubble.y, width: bubble.width }}
+              onClick={() => onMessage(latest.message_id)}
+              aria-label={`${players[speaker].name}の発言をチャットで開く`}>
+              <i aria-hidden="true" style={{
+                transform: `rotate(${Math.atan2(from.y - bubble.y, from.x - bubble.x)}rad)`,
+                width: Math.hypot(from.x - bubble.x, from.y - bubble.y) - size * .61,
+              }} />
+              <span className="speech-body">
+                <strong>{players[speaker].name}</strong>
+                <span>{latest.content}</span>
+              </span>
             </button>
-          );
-        })}
-        {from && latest ? (
-          <button type="button" key={latest.message_id} className="table-speech"
-            style={{ left: dx, top: dy, width: bubbleWidth }}
-            onClick={() => onMessage(latest.message_id)}
-            aria-label={`${players[speaker].name}の発言をチャットで開く`}>
-            <i aria-hidden="true" style={{
-              transform: `rotate(${Math.atan2(from.y - dy, from.x - dx)}rad)`,
-              width: Math.hypot(from.x - dx, from.y - dy) - size * .61,
-            }} />
-            <span className="speech-body">
-              <strong>{players[speaker].name}</strong>
-              <span>{latest.content}</span>
-            </span>
-          </button>
-        ) : (
-          <div className="table-action" style={{ width: Math.min(360, rx * 1.25), maxHeight: ry * 1.24 }}>
-            {children}
-          </div>
-        )}
+          )}
+        </div>
       </div>
-    </div>
+      {(!from || !latest) && (
+        <div className="table-action" style={{ "--action-width": `${Math.min(360, rx * 1.25)}px` } as CSSProperties}>
+          {children}
+        </div>
+      )}
+    </>
   );
 }

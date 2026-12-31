@@ -15,6 +15,7 @@ class Bots:
     def __init__(self, game: GameController, seed: int | None = None):
         self.game = game
         self.book: PhraseBook | None = None
+        self.pack_target: str | None = None
         self.state = game.state
         self.rng = random.Random(None if seed is None else f"pages-{seed}")
         self.plans: dict[str, str] = {}
@@ -101,7 +102,21 @@ class Bots:
                 elif pid == self.game.alpha_wolf_id and state.pending_attack is None:
                     targets = [p for p in others if p not in self._allies(pid)]
                     target = self._night_target(pid, "attack", targets, claims)
-                    self.game.chat(pid, f"今夜は{self._name(target)}を襲うよ。", "wolf")
+                    plan = f"今夜は{self._name(target)}を襲うよ。"
+                    if self.pack_target == target:
+                        plan = "提案どおり、" + plan
+                    elif self.pack_target:
+                        suggested = self._name(self.pack_target)
+                        if self.pack_target not in targets:
+                            plan = f"{suggested}はもういないから、" + plan
+                        else:
+                            plan = f"{suggested}の案も考えたけど、" + plan
+                            plan += (
+                                "役職を名乗った人を先に落としたい。"
+                                if target in claims
+                                else "ここを残す方がリスクが高そうだ。"
+                            )
+                    self.game.chat(pid, plan, "wolf")
                     self.game.submit_night_action(pid, "attack", target)
                 elif self.game.alpha_wolf_id == "p0":
                     self.game.chat(pid, "護衛が入りそうな所を外すのもありだね。", "wolf")
@@ -239,6 +254,14 @@ class Bots:
             if msg.channel != ChatChannel.PUBLIC or msg.message_id in self.answered:
                 continue
             addressed = self._name(pid) in msg.content and "？" in msg.content
+            if self.book and addressed and msg.author_id != "p0":
+                # "ハルト、ノゾミを占った理由は？" is for the seer, not the subject.
+                first = min(
+                    (msg.content.index(p.name), p.player_id)
+                    for p in self.state.players.values()
+                    if p.name in msg.content
+                )
+                addressed = first[1] == pid
             if msg.author_id == "p0" or (msg.author_id != pid and addressed):
                 self.answered.add(msg.message_id)
                 return msg

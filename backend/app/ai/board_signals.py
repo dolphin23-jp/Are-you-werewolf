@@ -89,7 +89,9 @@ def speakers(s: GameState, observer: str, *, revised: bool = False) -> dict[str,
             continue
         text = re.sub(r"\s+", "", m.content)
         if revised and re.fullmatch(
-            r"(?:今日の)?(?:指定|吊り先|投票先|吊り)?(?:を)?撤回[。!！]?", text
+            r"(?:今日の|先ほどの|さっきの)?(?:指定|吊り先|投票先|吊り|吊り提案)?"
+            r"(?:を|は)?(?:撤回(?:します|する|です|したいです)?|取り消(?:し|す|します))[。!！]*",
+            text,
         ):
             by_speaker.pop(m.author_id, None)
             continue

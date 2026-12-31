@@ -72,6 +72,8 @@ describe("Pages game modes", () => {
     vi.stubEnv("MODE", "pages");
     vi.mocked(request).mockResolvedValue({ mock_decisions: [
       { day: 0, phase: "night", actor: "p1", target: "p2", action: "divine", round: 0, reason: "初日の占い" },
+      { day: 2, phase: "voting", actor: "p2", target: "p3", action: "vote", round: 1,
+        reason: "古い形式", support: "前回2票", opposition: "占いで白", judgment: "投票宣言を維持" },
       { day: 2, phase: "runoff", actor: "p2", target: "p1", action: "vote", round: 2, reason: "再投票の理由" },
     ] });
     useGameStore.setState({ view: makeView({ phase: "game_over", mock_mode: "history", mock_seed: 0 }) });
@@ -81,6 +83,10 @@ describe("Pages game modes", () => {
     expect(request).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("投票・夜の行動の理由を見る"));
     await screen.findByText("再投票の理由");
+    expect(screen.getByText("支持材料").nextElementSibling).toHaveTextContent("前回2票");
+    expect(screen.getByText("反対材料").nextElementSibling).toHaveTextContent("占いで白");
+    expect(screen.getByText("最終判断").nextElementSibling).toHaveTextContent("投票宣言を維持");
+    expect(screen.queryByText("古い形式")).toBeNull();
     expect(request).toHaveBeenCalledWith("/api/games/s1/debug", "{}");
     expect(screen.getByText("投票（2回目）")).toBeInTheDocument();
     expect(screen.getByText("Jiro → Hanako")).toBeInTheDocument();

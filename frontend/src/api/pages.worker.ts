@@ -6,7 +6,7 @@ async function initialize(indexURL: string) {
   importScripts(indexURL + "pyodide.js");
   const [python, response] = await Promise.all([
     loadPyodide({ indexURL }),
-    fetch(indexURL + "game.json"),
+    fetch(indexURL + "game.json", { cache: "no-cache" }),
   ]);
   if (!response.ok) throw new Error("ゲームデータの読み込みに失敗しました");
   const sources: Record<string, string> = await response.json();
