@@ -9,6 +9,8 @@ next to the utterance, which is exactly what this captures.
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from dataclasses import replace as dataclass_replace
 from typing import Any
@@ -153,6 +155,24 @@ class Utterance:
     model_text_chars: int | None = None
 
 
+def assign_vote_rounds(
+    utterances: Sequence[Utterance], vote_records: Sequence[Mapping[str, Any]]
+) -> dict[int, int]:
+    """Which ballot round each vote utterance belongs to, from the engine's records."""
+    remaining: dict[tuple[int, str, str | None], list[int]] = defaultdict(list)
+    for record in vote_records:
+        key = (int(record.get("day", -1)), str(record.get("voter_id")), record.get("target_id"))
+        remaining[key].append(int(record.get("round", 1)))
+    rounds: dict[int, int] = {}
+    for index, utterance in enumerate(utterances):
+        if utterance.kind != "vote":
+            continue
+        queue = remaining.get((utterance.day, utterance.player_id, utterance.target))
+        if queue:
+            rounds[index] = queue.pop(0)
+    return rounds
+
+
 @dataclass
 class GameTranscript:
     schema_version: int = 3
@@ -166,6 +186,9 @@ class GameTranscript:
     # v3: each AI seat's skill (熟練/普通/初心者), which sets when it is shown a
     # derived conclusion (`app/ai/reasoning/skill.py`). Empty in older records.
     skills: dict[str, str] = field(default_factory=dict)
+    profile_version: int = 0
+    profile_mode: str = "off"
+    trait_profiles: dict[str, str] = field(default_factory=dict)
     deception: dict[str, Any] = field(default_factory=dict)
     utterances: list[Utterance] = field(default_factory=list)
     final_state: dict[str, Any] = field(default_factory=dict)
@@ -175,6 +198,60 @@ class GameTranscript:
     night_action_audits: list[NightActionAuditRecord] = field(default_factory=list)
     wolf_ally_vote_plans: list[WolfAllyVotePlan] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
+
+    def decision_history(self) -> dict[str, list[dict[str, Any]]]:
+        """Per-seat index into utterances. Only accepted ballots/actions count."""
+        history: dict[str, list[dict[str, Any]]] = {pid: [] for pid in self.trait_profiles}
+        if not history:
+            return history
+        from app.eval.reasoning_analyzer import designation_targets
+
+        rounds = assign_vote_rounds(self.utterances, self.final_state.get("vote_records", []))
+        designated = designation_targets(self)
+        audits = {
+            (a.player_id, a.day, a.vote_round): a
+            for a in self.decision_audits if a.vote_target
+        }
+        actions = {
+            (a.night, a.actor_id, a.target_id): a.action_type
+            for a in self.night_action_audits if a.accepted
+        }
+        for index, u in enumerate(self.utterances):
+            if u.player_id not in history:
+                continue
+            entry: dict[str, Any] = {"index": index, "day": u.day, "kind": u.kind}
+            if u.kind == "discussion":
+                memo = u.reasoning_memo or {}
+                if not any(memo.values()):
+                    continue
+                entry.update(
+                    stage=u.stage,
+                    suspects=memo.get("suspects", []),
+                    intended=memo.get("execution_target"),
+                    plan=memo.get("overall_thought", ""),
+                    team_plan=memo.get("private_team_thought", ""),
+                )
+            elif u.kind == "vote" and index in rounds:
+                number = rounds[index]
+                audit = audits.get((u.player_id, u.day, number))
+                entry.update(
+                    target=u.target,
+                    round=number,
+                    designated=designated.get(u.day),
+                    reason=u.text,
+                    evidence=u.decision_evidence,
+                    change=audit.target_change_classification if audit else None,
+                    change_reason=audit.target_change_reason if audit else "",
+                )
+            elif u.kind == "night_action" and u.target:
+                action = actions.get((u.day, u.player_id, u.target))
+                if not action:
+                    continue
+                entry.update(kind=action, target=u.target, reason=u.text)
+            else:
+                continue
+            history[u.player_id].append(entry)
+        return history
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -187,6 +264,10 @@ class GameTranscript:
             "teams": self.teams,
             "personalities": self.personalities,
             "skills": self.skills,
+            "profile_version": self.profile_version,
+            "profile_mode": self.profile_mode,
+            "trait_profiles": self.trait_profiles,
+            "decision_history": self.decision_history(),
             "deception": self.deception,
             "utterances": [asdict(u) for u in self.utterances],
             "final_state": self.final_state,
@@ -213,6 +294,9 @@ class GameTranscript:
             teams=dict(data.get("teams", {})),
             personalities=dict(data.get("personalities", {})),
             skills=dict(data.get("skills", {})),
+            profile_version=data.get("profile_version", 0),
+            profile_mode=data.get("profile_mode", "off"),
+            trait_profiles=dict(data.get("trait_profiles", {})),
             deception=dict(data.get("deception", {})),
             utterances=[Utterance(**item) for item in data.get("utterances", [])],
             final_state=dict(data.get("final_state", {})),

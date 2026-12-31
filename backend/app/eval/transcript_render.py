@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from app.ai.decision_profiles import PROFILE_LABELS
 from app.engine.roles import ROLE_DEFINITIONS, RoleName
 from app.engine.speech_events import (
     RoleClaimState,
@@ -29,7 +30,7 @@ from app.engine.speech_events import (
 )
 from app.eval.public_record import describe_record, undeclared_records
 from app.eval.reasoning_analyzer import AllyVoteKind, audit_ballots
-from app.eval.transcript import DecisionAuditRecord, GameTranscript, Utterance
+from app.eval.transcript import DecisionAuditRecord, GameTranscript, Utterance, assign_vote_rounds
 
 _DEATH_CAUSE = {
     "first_victim": "初日犠牲者",
@@ -177,7 +178,7 @@ class _Renderer:
         state = transcript.final_state or {}
         self.state = state
         self.message_ids = _match_message_ids(transcript.utterances, state.get("chat_log", []))
-        self.vote_rounds = _assign_vote_rounds(transcript.utterances, state.get("vote_records", []))
+        self.vote_rounds = assign_vote_rounds(transcript.utterances, state.get("vote_records", []))
         self.ballot_audits = _ballot_audits(transcript.decision_audits)
         self.verdicts = {
             (verdict.player_id, verdict.day, verdict.vote_round): verdict
@@ -213,8 +214,53 @@ class _Renderer:
         )
         lines += self._roster()
         lines += self._timeline()
+        lines += self._decision_history()
         lines += self._system_records()
         lines += self._result()
+        return lines
+
+    def _decision_history(self) -> list[str]:
+        if not self.t.trait_profiles:
+            return []
+        lines = [
+            f"## 個人別の判断履歴（{self.t.profile_mode} v{self.t.profile_version}）\n",
+            "疑い順は卓での立場。騙りの本音は各発言の陣営内の方針を参照。"
+            "投票と夜行動は受理されたものだけを記載。\n",
+        ]
+        labels = {"vote": "投票", "guard": "護衛", "divine": "占い", "attack": "襲撃"}
+        for pid, events in self.t.decision_history().items():
+            kind = self.t.trait_profiles[pid]
+            persona = self.t.personalities.get(pid, "-")
+            lines.append(
+                f"### {seat_label(self.names, pid)}　{persona}・{PROFILE_LABELS.get(kind, kind)}\n"
+            )
+            if not events:
+                lines.append("- 判断記録なし")
+            for event in events:
+                kind = event["kind"]
+                head = f"- {event['day']}日目"
+                if kind == "discussion":
+                    mid = self.message_ids.get(event["index"], "")
+                    suspects = _seat_list(self.names, event["suspects"]) or "なし"
+                    intended = (
+                        seat_label(self.names, event["intended"]) if event["intended"] else "未定"
+                    )
+                    note = _flat(event["plan"])
+                    if event["team_plan"]:
+                        note += " ／ 陣営方針 " + _flat(event["team_plan"])
+                    lines.append(f"{head} {mid}　疑い順 {suspects} ／ 投票予定 {intended}　{note}")
+                else:
+                    number = f"（{event['round']}回目）" if kind == "vote" else ""
+                    name = seat_label(self.names, event["target"])
+                    designated = event.get("designated")
+                    extra = f" ／ 指定 {seat_label(self.names, designated)}" if designated else ""
+                    reason = _flat(event["reason"])
+                    if event.get("change_reason"):
+                        reason += " ／ 票の照合 " + _flat(event["change_reason"])
+                    lines.append(
+                        f"{head} {labels.get(kind, kind)}{number} → {name}{extra}　{reason}"
+                    )
+            lines.append("")
         return lines
 
     def _roster(self) -> list[str]:
@@ -698,24 +744,6 @@ def _match_message_ids(
         candidates.remove(match)
         found[index] = str(match.get("message_id"))
     return found
-
-
-def _assign_vote_rounds(
-    utterances: Sequence[Utterance], vote_records: Sequence[Mapping[str, Any]]
-) -> dict[int, int]:
-    """Which ballot round each vote utterance belongs to, from the engine's records."""
-    remaining: dict[tuple[int, str, str | None], list[int]] = defaultdict(list)
-    for record in vote_records:
-        key = (int(record.get("day", -1)), str(record.get("voter_id")), record.get("target_id"))
-        remaining[key].append(int(record.get("round", 1)))
-    rounds: dict[int, int] = {}
-    for index, utterance in enumerate(utterances):
-        if utterance.kind != "vote":
-            continue
-        queue = remaining.get((utterance.day, utterance.player_id, utterance.target))
-        if queue:
-            rounds[index] = queue.pop(0)
-    return rounds
 
 
 def _ballot_audits(

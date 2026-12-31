@@ -144,7 +144,8 @@ async def run(
         session_id=f"live-{seed}-{engine}", player_specs=_specs(), seed=seed
     )
     reasoning = build_reasoning_runtime(
-        engine, controller.state, AI_IDS, seed=seed, metrics=metrics
+        engine, controller.state, AI_IDS, seed=seed, metrics=metrics,
+        profile_mode=settings.werewolf_decision_profiles,
     )
     recorder = TranscriptRecorder()
     coordinator = AICoordinator(

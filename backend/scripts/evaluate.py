@@ -243,7 +243,8 @@ async def play_game(
     # was configured to play. Resolve it the same way the API does.
     engine = settings.werewolf_reasoning_engine
     reasoning = build_reasoning_runtime(
-        engine, controller.state, ai_ids, seed=seed, metrics=metrics
+        engine, controller.state, ai_ids, seed=seed, metrics=metrics,
+        profile_mode=settings.werewolf_decision_profiles,
     )
     coordinator = AICoordinator(
         controller.state,
@@ -659,6 +660,8 @@ async def main(argv: Sequence[str] | None = None) -> int:
         "provider": provider_name,
         "model": model,
         "reasoning_engine": settings.werewolf_reasoning_engine,
+        "decision_profiles": settings.werewolf_decision_profiles
+        if settings.werewolf_reasoning_engine == "v3" else "off",
         "commit": commit,
         "games": args.games,
         "games_played": len(runs),

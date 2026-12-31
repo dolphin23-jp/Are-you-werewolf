@@ -775,6 +775,15 @@ def final_designation(
     return message_id, designated_by(line, names)
 
 
+def designation_targets(transcript: GameTranscript) -> dict[int, str | None]:
+    """Reuse the ballot audit's reading of the public closing lines."""
+    record = _Record(transcript)
+    return {
+        day: final_designation(transcript.utterances, day, lines, record.names)[1]
+        for day, lines in record.lines.items()
+    }
+
+
 class _Record:
     """A transcript, indexed for the ballot audit."""
 

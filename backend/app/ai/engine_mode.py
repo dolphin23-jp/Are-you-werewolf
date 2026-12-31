@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from app.ai.decision_profiles import ProfileMode
 from app.ai.metrics import MetricsCollector
 from app.ai.reasoning.runtime import ReasoningRuntime
 from app.engine.state import GameState
@@ -37,12 +38,16 @@ def build_reasoning_runtime(
     *,
     seed: int | None = None,
     metrics: MetricsCollector | None = None,
+    profile_mode: ProfileMode = "full",
 ) -> ReasoningRuntime | None:
     if engine not in ENGINES:
         raise ValueError(f"unknown reasoning engine {engine!r}; expected one of {ENGINES}")
     if not uses_reasoning_runtime(engine):
         return None
-    return ReasoningRuntime(state, ai_player_ids, seed=seed, metrics=metrics)
+    return ReasoningRuntime(
+        state, ai_player_ids, seed=seed, metrics=metrics,
+        profile_mode=profile_mode if engine == "v3" else "off",
+    )
 
 
 __all__ = ["ENGINES", "build_reasoning_runtime", "model_decides", "uses_reasoning_runtime"]

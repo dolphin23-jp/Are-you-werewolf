@@ -32,6 +32,7 @@ from app.ai.context import ContextBuilder, DaySummaryManager
 from app.ai.conversation import Conversation, Cue, acceptable, ordinary_length, prompt
 from app.ai.conviction import Conviction
 from app.ai.deception import FakeClaimGuard, assign_madman_strategy, assign_wolf_deception
+from app.ai.decision_profiles import PROFILE_VERSION
 from app.ai.personalities import (
     assign_personalities,
     chat_stage_max_chars,
@@ -75,7 +76,7 @@ from app.ai.schemas import PublicResultClaim as SchemaPublicResultClaim
 from app.ai.table_read import review
 from app.engine.game import GameError
 from app.engine.phases import Phase
-from app.engine.roles import ROLE_DEFINITIONS, RoleName
+from app.engine.roles import ROLE_DEFINITIONS, RoleName, Team
 from app.engine.speech_events import SpeechEventType
 from app.engine.state import (
     ChatChannel,
@@ -690,7 +691,14 @@ class AICoordinator:
         # without the AI layer having to be re-run.
         self.validation = ValidationLog()
 
-        self._personalities = assign_personalities(self._ai_player_ids, seed=seed)
+        profiles = reasoning.profiles if self.model_decides and reasoning is not None else {}
+        self._personalities = (
+            {pid: profile.persona for pid, profile in profiles.items()} if profiles
+            else assign_personalities(self._ai_player_ids, seed=seed)
+        )
+        self._guided = bool(
+            profiles and reasoning and reasoning.profile_mode in ("guidance", "full")
+        )
 
         wolf_ids = [p.player_id for p in state.players_by_role(RoleName.WEREWOLF)]
         madman = state.players_by_role(RoleName.MADMAN)
@@ -724,6 +732,7 @@ class AICoordinator:
         self._day_summaries = DaySummaryManager()
         self._context = ContextBuilder(
             personalities=self._personalities,
+            profiles=profiles if self._guided else {},
             day_summaries=self._day_summaries,
             wolf_deception=wolf_deception,
             madman_fake_role=madman_fake_role if madman else None,
@@ -761,6 +770,12 @@ class AICoordinator:
             transcript = getattr(recorder, "transcript", None)
             if transcript is not None:
                 transcript.game_id = state.session_id
+                if self.model_decides and reasoning is not None:
+                    transcript.profile_mode = reasoning.profile_mode
+                    transcript.profile_version = PROFILE_VERSION
+                    transcript.trait_profiles = {
+                        pid: reasoning.seats[pid].trait_profile for pid in ai_player_ids
+                    }
             recorder.set_roster(
                 names={pid: p.name for pid, p in state.players.items()},
                 roles={pid: p.role.value for pid, p in state.players.items()},
@@ -2473,8 +2488,12 @@ class AICoordinator:
                     if stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate"):
                         style = self._personalities[player_id]
                         length = ordinary_length(state.day, len(state.alive_ids()), style)
+                        system += "\n"
+                        if not self._guided:
+                            system += (
+                                f"{style.thinking_style}。plan_noteに自分が重く見た一件と考えを変える条件を残す。"
+                            )
                         system += (
-                            f"\n{style.thinking_style}。plan_noteに自分が重く見た一件と考えを変える条件を残す。"
                             f"公開文は一論点。説明を催促し合わず、自分の読みや変化を{length}字で。"
                             "必要な結果や回答は省かない。"
                         )
@@ -2790,7 +2809,18 @@ class AICoordinator:
                     self._conversational and not notes_missing and not posted_by_code
                     and stage not in (*_SUMMARY_STAGES, _FINAL_DESIGNATION_STAGE, "immediate")
                 ):
-                    self._conviction.remember(player_id, state.day, displayed_target)
+                    # The proposed ballot can follow a designation. Do not learn
+                    # that as the seat's own suspicion (or a wolf's true read).
+                    read = displayed_target
+                    if self._guided:
+                        suspects = output.reasoning_memo.suspects
+                        read = None
+                        if (
+                            suspects and self._context.is_substantive(stage)
+                            and state.players[player_id].team == Team.VILLAGE
+                        ):
+                            read = suspects[0]
+                    self._conviction.remember(player_id, state.day, read)
         required_ids: tuple[str, ...] = ()
         if self._recorder is not None and decision is not None and self.reasoning is not None:
             belief = self.reasoning.seats[player_id].belief
@@ -3357,7 +3387,7 @@ class AICoordinator:
                     else None
                 ),
             )
-            if self._conversational:
+            if self._conversational and not self._guided:
                 style = self._personalities[player_id]
                 system += (
                     f"\n投票時の判断の癖：{style.thinking_style}。{style.emotional_tendency}。"

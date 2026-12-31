@@ -483,6 +483,16 @@ class HistoryBots(Bots):
                 factors = ["初夜の抽選" if not state.day else "材料が拮抗し同程度の候補から選択"]
 
         if state.phase in (Phase.NIGHT, Phase.VOTING, Phase.RUNOFF):
+            review = reasoning_note(seat, target, action, state)
+            profile = self.reasoning.profiles.get(pid)
+            if profile:
+                review = f"{profile.persona.name}・{review}"
+            if action == "vote":
+                first = seat.state.current_execution_target
+                if first and first in choices and first != target:
+                    review += (
+                        f"個人評価の候補は{self._name(first)}、実際の票は{self._name(target)}。"
+                    )
             decision: dict[str, str | int] = {
                 "day": state.day,
                 "phase": state.phase.value,
@@ -491,7 +501,7 @@ class HistoryBots(Bots):
                 "target": target,
                 "action": action,
                 "reason": "・".join(dict.fromkeys(factors)),
-                "inference": reasoning_note(seat, target, action, state),
+                "inference": review,
             }
             if action == "vote":
                 facts = evidence[target]

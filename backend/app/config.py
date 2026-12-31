@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     # faster than v2 with no failed calls (docs/approach-reset-2026-10.md,
     # sections 2.1b and 6.1).
     werewolf_reasoning_engine: Literal["legacy", "v2", "v3"] = _DEFAULT_REASONING_ENGINE
+    werewolf_decision_profiles: Literal["off", "matched", "guidance", "full"] = "full"
 
     luna_api_key: str = ""
     luna_base_url: str = "https://api.example.com/v1"
@@ -328,6 +329,13 @@ class Settings(BaseSettings):
             "chat": self.werewolf_anthropic_effort_chat,
             "default": self.werewolf_anthropic_effort_default,
         }
+
+    @field_validator("werewolf_decision_profiles", mode="before")
+    @classmethod
+    def _normalize_profiles(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().strip("\"'").lower() or "full"
+        return value
 
     @field_validator("werewolf_reasoning_engine", mode="before")
     @classmethod

@@ -143,7 +143,10 @@ async def main(argv: Sequence[str] | None = None) -> int:
         ai_ids,
         provider,
         seed=args.seed,
-        reasoning=build_reasoning_runtime(engine, controller.state, ai_ids, seed=args.seed),
+        reasoning=build_reasoning_runtime(
+            engine, controller.state, ai_ids, seed=args.seed,
+            profile_mode=settings.werewolf_decision_profiles,
+        ),
         model_decides=model_decides(engine),
         pacing_scale=0.0,
     )

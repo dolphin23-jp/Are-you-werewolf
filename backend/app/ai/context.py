@@ -21,6 +21,7 @@ from typing import Any
 
 from app.ai import pack
 from app.ai.deception import FakeClaimGuard, WolfDeceptionAssignment
+from app.ai.decision_profiles import DecisionProfile
 from app.ai.knowledge_base import KnowledgeBase, KnowledgeContext
 from app.ai.personalities import (
     CHAT_STAGE_MAX_CHARS,
@@ -362,6 +363,14 @@ class _LineStance:
 
 
 @dataclass(frozen=True)
+class _Assessment:
+    day: int
+    plan: str
+    team_plan: str
+    lead: str | None
+
+
+@dataclass(frozen=True)
 class _OwnAct:
     """A ballot or a night action a seat took, with the reason it gave then.
 
@@ -400,6 +409,7 @@ class ContextBuilder:
         skills: Mapping[str, str] | None = None,
         standard: bool = False,
         fox_cover: RoleName | None = None,
+        profiles: Mapping[str, DecisionProfile] | None = None,
     ) -> None:
         self._personalities = personalities
         # Each seat's skill (`reasoning.skill.Skill` values): which grey-reading
@@ -414,6 +424,10 @@ class ContextBuilder:
         self._engine = engine
         self._chat = engine == "v3"
         self._standard = standard
+        self._profiles = dict(profiles or {}) if self._chat else {}
+        # Retain one substantive assessment across mandatory reports, short
+        # acknowledgements and the facilitator's procedural designations.
+        self._assessments: dict[str, _Assessment] = {}
         self._fox_cover = fox_cover
         self._wolf_deception = wolf_deception
         self._madman_fake_role = madman_fake_role
@@ -446,6 +460,17 @@ class ContextBuilder:
         """v3: today's named questions and what each asked seat said next."""
         return render_question_exchanges(state, state.day, self._questions.get(state.day, ()))
 
+    @staticmethod
+    def is_substantive(stage: str) -> bool:
+        return stage.split(":", 1)[0] not in {
+            "immediate", "freemason_confirmation", "reaction", "code",
+            "consensus_summary", "provisional_designation", "final_designation",
+        }
+
+    def _guide(self, player_id: str, task: str) -> list[str]:
+        profile = self._profiles.get(player_id)
+        return [profile.guide(task)] if profile else []
+
     def set_reasoning_memo(
         self,
         player_id: str,
@@ -458,6 +483,14 @@ class ContextBuilder:
         it; the message id follows when that turn's line is posted (see
         `record_key_point`). Without them the note is shown undated."""
         self._reasoning_memos[player_id] = memo
+        if player_id in self._profiles and day is not None and self.is_substantive(stage or ""):
+            plan = (memo.get("overall_thought") or "").strip()
+            team_plan = (memo.get("private_team_thought") or "").strip()
+            suspects = memo.get("suspects") or []
+            if plan or team_plan:
+                self._assessments[player_id] = _Assessment(
+                    day, plan, team_plan, suspects[0] if suspects else None
+                )
         if day is None or stage is None:
             self._note_sources.pop(player_id, None)
         else:
@@ -611,7 +644,9 @@ class ContextBuilder:
         out, and so is an empty free-text field.
         """
         if memo is None:
-            return "【前回の方針メモ】(まだありません)"
+            if player_id not in self._profiles or not self._own_ballots.get(player_id):
+                return "【前回の方針メモ】(まだありません)"
+            memo = {}
         source = self._note_sources.get(player_id)
         heading = "【前回の方針メモ】"
         if source is not None:
@@ -636,6 +671,32 @@ class ContextBuilder:
                     continue
                 rendered = namify(text, PublicFactLedger(state))
             lines.append(f"- {note_field}: {rendered}")
+        if player_id in self._profiles:
+            previous = self._assessments.get(player_id)
+            if previous and source and not self.is_substantive(source.stage):
+                retained = []
+                if previous.lead and previous.lead not in (memo.get("suspects") or [])[:1]:
+                    lead = self._noted_seat(state, player_id, previous.lead)
+                    retained.append(f"当時の卓での疑い筆頭は{lead}")
+                if previous.plan and previous.plan != memo.get("overall_thought"):
+                    retained.append(namify(previous.plan, PublicFactLedger(state)))
+                if previous.team_plan and previous.team_plan != memo.get("private_team_thought"):
+                    retained.append(
+                        "陣営方針 " + namify(previous.team_plan, PublicFactLedger(state))
+                    )
+                if retained:
+                    lines.append(
+                        f"- 前の見立て（{previous.day}日目、未検証、撤回・死亡・反証を優先）"
+                        + " ／ ".join(retained)
+                    )
+            ballots = self._own_ballots.get(player_id)
+            if ballots and ballots[-1].day < state.day:
+                last = ballots[-1]
+                lines.append(
+                    f"- 本人の前票（{last.day}日目、疑いと別）: "
+                    f"{self._noted_seat(state, player_id, last.target_id)}。"
+                    + namify(last.reason, PublicFactLedger(state))
+                )
         return "\n".join(lines)
 
     def _note_source_text(self, source: _NoteSource, *, with_stage: bool = True) -> str:
@@ -722,10 +783,15 @@ class ContextBuilder:
         # is now said in its own section, in words.
         low, high = CHAT_TURN_CHARS
         longest = max(CHAT_STAGE_MAX_CHARS.values())
+        guided = player_id in self._profiles
+        update = (
+            "疑いと吊り方針は別々に更新し、変化があれば"
+            if guided else "考えを変えたなら、疑い先・吊り先も実際に変え、"
+        )
         return (
             f"あなたは17人村(17A)のチャット人狼に参加しているプレイヤー「{player.name}」です。"
             "相手は人間のプレイヤーだと思って、人間のプレイヤーとして話してください。\n"
-            f"{personality.to_prompt_section(chat=True)}\n"
+            f"{personality.to_prompt_section(chat=True, guided=guided)}\n"
             "【チャットの話し方】\n"
             f"- 1発言は短く。ふだんは1文、{low}〜{high}字。"
             "場面ごとの上限は【いまの場面】に書いてある。"
@@ -742,7 +808,7 @@ class ContextBuilder:
             "【聞き入れ方】\n"
             "- 【前回の発言のあとに出たこと】の指摘や新しい事実に筋が通っているか、"
             "それで考えを変えるかは、自分で決める。指摘の一部を認めることと、結論を変えることは別\n"
-            "- 考えを変えたなら、疑い先・吊り先も実際に変え、誰のどの指摘で変えたかを"
+            f"- {update}誰のどの指摘で変えたかを"
             "一言で言い、その発言にreply_toを向ける\n"
             "- 変えないなら、同意の言葉を前置きせず、残る理由だけを短く言う。"
             "強く言われただけで折れない。多数に合わせるだけで変えることもしない\n"
@@ -1449,6 +1515,10 @@ class ContextBuilder:
             self._layer_e_current_log(state, ChatChannel.PUBLIC),
             *filter(None, [self._waiting_seats_layer(state, player_id)]),
             *filter(None, [self._no_facilitator_layer(state)]),
+            *(
+                self._guide(player_id, "discussion")
+                if not duties and self.is_substantive(stage) else []
+            ),
             f"【いまの場面】{self._stage_label(stage)}。{stage_instruction}"
             "当日のログは各行の先頭に[mN]の発言IDが付いている。誰かの発言を受けて話すなら"
             "そのIDをreply_toに入れる。",
@@ -1459,6 +1529,11 @@ class ContextBuilder:
         contract = CHAT_DISCUSSION_OUTPUT_INSTRUCTION
         if state.players[player_id].team is Team.WEREWOLF:
             contract += "\n" + CHAT_TEAM_READ_LINE
+        elif (
+            player_id in self._profiles and not duties and self.is_substantive(stage)
+            and state.players[player_id].role == RoleName.FOX
+        ):
+            contract += "\n妖狐の方針は非公開。占い回避と終盤の吊られにくさを比較。"
         user_layers.append(contract)
         return self._assemble(
             [self._layer_a_system(state, player_id), self._layer_b_role(state, player_id)],
@@ -1681,6 +1756,7 @@ class ContextBuilder:
         )
         layers += [
             stated,
+            *self._guide(player_id, "vote"),
             "【投票について】\n- 投票先は全員に公開され、記録に残る\n"
             "- AI席の手番は進行が割り振る。今日まだ手番が回っていない席: "
             f"{waiting or 'なし'}（人間の席は含めない）",
@@ -1834,6 +1910,7 @@ class ContextBuilder:
         user_layers += [
             self._layer_previous_memo(state, player_id),
             *filter(None, [self._layer_own_day(state, player_id)]),
+            *(self._guide(player_id, action_type) if state.day else []),
             f"【夜行動: {action_label}({action_type})】候補: {candidates}{extra}",
         ]
         if self._chat:
@@ -2006,6 +2083,7 @@ class ContextBuilder:
             self._layer_previous_memo(state, player_id),
             *filter(None, [self._layer_own_day(state, player_id)]),
             self._layer_private_history(state, channel),
+            *self._guide(player_id, "wolf" if channel == ChatChannel.WOLF else "shared"),
         ]
         if self._chat:
             if channel is ChatChannel.FREEMASON:
