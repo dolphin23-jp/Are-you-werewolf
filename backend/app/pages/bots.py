@@ -9,8 +9,10 @@ from app.engine.game import GameController
 from app.engine.roles import RoleName as Role
 from app.engine.state import ChatChannel, ChatMessage, DeathCause
 from app.pages.counsel import Counsel
+from app.pages.debate import Debate, Position
 from app.pages.phrases import PhraseBook
 from app.pages.reasoning import BrowserReasoning, action_scores
+from app.pages.voices import tone
 
 
 class Bots:
@@ -24,6 +26,7 @@ class Bots:
         self.rng = random.Random(None if seed is None else f"pages-{seed}")
         self.choice_seed = seed if seed is not None else self.rng.getrandbits(64)
         self.reasoning = BrowserReasoning(self.state, self.choice_seed)
+        self.debate = Debate(self.state)
         self.plans: dict[str, str] = {}
         self.answered: set[str] = set()
         self.used_lines: set[str] = set()
@@ -323,12 +326,16 @@ class Bots:
         best = max(scores[p] for p in choices)
         if preferred in choices and scores[preferred] < best:
             # The engine kept its incumbent despite a small score change.
-            return preferred
-        tied = [p for p in choices if scores[p] == best]
-        previous = self.plans.get(pid)
-        if previous in tied:
-            return previous
-        return self._decision_rng(pid, "vote").choice(tied)
+            baseline = preferred
+        else:
+            tied = [p for p in choices if scores[p] == best]
+            previous = self.plans.get(pid)
+            baseline = (
+                previous if previous in tied else self._decision_rng(pid, "vote").choice(tied)
+            )
+        review = self.debate.compare(seat, baseline, scores, {p: scores[p] for p in choices})
+        self.debate.record(pid, review, self.plans.get(pid))
+        return review.choice
 
     def _reply(self, pid: str) -> ChatMessage | None:
         for msg in reversed(self.state.chat_log):
@@ -378,12 +385,61 @@ class Bots:
             f"{name}、昨日{target}に入れた決め手は何だった？",
         )[state.day % 3]
 
+    def _reconsider(self, pid: str, target: str) -> bool:
+        """Let a change surface in conversation without announcing private scores."""
+        review = self.debate.last_review.get(pid)
+        if not review or review.choice != target or target == review.baseline:
+            return False
+        src = next(
+            (
+                e.position
+                for e in review.effects
+                if e.position.day == self.state.day
+                and e.weight > 0
+                and e.position.direction > 0
+                and e.position.target == target
+                and e.position.intent != "echo"
+            ),
+            None,
+        )
+        if not src or any(
+            p.reply_to == src.message_id and p.intent == "echo" for p in self.debate.active()
+        ):
+            return False
+        # Only acknowledge an earlier preference if it really was said.
+        old = next(
+            (
+                p
+                for p in reversed(self.debate.active())
+                if p.actor == pid and p.direction > 0 and p.day == self.state.day
+            ),
+            None,
+        )
+        name, author = self._name(target), self._name(src.actor)
+        if old and old.target != target:
+            text = f"さっきは{self._name(old.target)}を疑ったけど、{author}の話で今は{name}寄り。"
+        else:
+            text = {
+                "brief": f"{author}の指摘で{name}が気になった。",
+                "plain": f"そこ見てなかった。{author}の話を聞くと{name}も気になるな。",
+                "polite": f"{author}の発言で少し見方が変わりました。{name}が気になります。",
+            }[tone(pid)]
+        if text in self.used_lines:
+            return False
+        mid = self.game.chat(pid, text, reply_to=src.message_id)
+        self.used_lines.add(text)
+        self.debate.register(
+            Position(mid, self.state.day, pid, target, "echo", 1, "意見変更", src.message_id)
+        )
+        return True
+
     def speak(self, player_id: str, reply: ChatMessage | None = None) -> None:
         pid = player_id
         if pid not in self._bots() or (reply is None and self._announce(pid)):
             return
         state = self.state
         candidates = [p for p in state.alive_ids() if p != pid]
+        self.debate.last_review.pop(pid, None)
         target = self._suspect(pid, candidates)
         self.plans[pid] = target
         name = self._name(target)
@@ -408,6 +464,8 @@ class Bots:
         reply = reply or self._reply(pid)
         if not reply and self.book:
             reply = self.book.respond_to_call(self, pid)
+        if not reply and self._reconsider(pid, target):
+            return
         custom = self._custom_line(pid, target, reply)
         if custom is not None:
             text = custom

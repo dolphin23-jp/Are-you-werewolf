@@ -22,6 +22,7 @@ from app.engine.roles import ROLE_DEFINITIONS, RoleAssigner, RoleName
 from app.engine.speech_events import current_role_claim
 from app.engine.state import ChatMessage
 from app.pages.bots import Bots
+from app.pages.exchange import Exchange
 from app.pages.history_bots import HistoryBots
 from app.pages.pack import consult_pack, suggest_attacks
 
@@ -222,6 +223,8 @@ class _Session:
         self.game.state.runoff_candidates = []
         self.notice = None
         self.speakers = self.bots.discussion()
+        self.exchange = Exchange(self.bots)
+        self.offered_reply = False
         self.spoken = 0
         self.paused = self.waiting = False
         self._speak(now)
@@ -237,8 +240,7 @@ class _Session:
         lines = public_today(state)
         heard = {m.author_id for m in lines}
         eligible = [
-            pid for pid in self.bots._bots()
-            if pid in heard and pid != self.speakers[self.spoken]
+            pid for pid in self.bots._bots() if pid in heard and pid != self.speakers[self.spoken]
         ]
         pick = self.social.choose(
             state, lines, {pid: p.persona for pid, p in profiles.items()}, eligible
@@ -254,11 +256,22 @@ class _Session:
             return
         speaker = self.speakers[self.spoken]
         question = self.questions.pop(0)[1] if self.questions else None
-        if self.aside:
+        if self.exchange.speaker:
+            before = len(self.game.state.chat_log)
+            following = self.exchange.speak()
+            if len(self.game.state.chat_log) == before:
+                self.speakers.pop(self.spoken)
+                self._speak(now)
+                return
+            self.spoken += 1
+            if following:
+                self.speakers.insert(self.spoken, following)
+        elif self.aside:
             cue, self.aside = self.aside, None
             state = self.game.state
             line = offline_line(
-                cue.kind, self.bots.reasoning.profiles[speaker].persona.name,
+                cue.kind,
+                self.bots.reasoning.profiles[speaker].persona.name,
                 cue.source.content if cue.source else "",
                 f"{self.social.seed}:{state.day}:{self.spoken}",
             )
@@ -278,9 +291,17 @@ class _Session:
             self.spoken += 1
             if question is None:
                 self._queue_aside()
+                if not self.aside and self.spoken < len(self.speakers):
+                    extra = self.exchange.start(self.spoken, speaker)
+                    if extra:
+                        self.speakers.insert(self.spoken, extra)
         self.waiting = (
-            self.human.alive and not self.paused and self.spoken == len(self.speakers) // 2
+            self.human.alive
+            and not self.paused
+            and not self.offered_reply
+            and self.spoken == len(self.speakers) // 2
         )
+        self.offered_reply |= self.waiting
         self.due = now + (REPLY_SECONDS if self.waiting else TURN_SECONDS)
 
     def _end_discussion(self, now: float) -> None:
@@ -465,6 +486,9 @@ class _Session:
             if self.aside:
                 self.speakers.pop(self.spoken)
                 self.aside = None
+            if self.exchange.speaker:
+                self.speakers.pop(self.spoken)
+                self.exchange.cancel()
             self._queue_question(self.game.state.chat_log[-1])
             self.waiting = False
             self.due = now + TURN_SECONDS
@@ -495,6 +519,7 @@ class _Session:
                 "seed": self.seed,
                 "provider": "browser",
                 "social_chat": True,
+                "debate": self.bots.debate.export(),
                 "social_events": list(self.social.events),
                 "names": self.names,
                 "roles": {k: p.role for k, p in state.players.items()},
