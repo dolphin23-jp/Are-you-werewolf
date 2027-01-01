@@ -14,7 +14,7 @@ for (const name of ["__init__.py", ...(await readdir("../backend/app/engine"))
   .filter((file) => file.endsWith(".py")).map((file) => "engine/" + file),
   "pages/__init__.py", "pages/bots.py", "pages/session.py", "pages/history_bots.py",
   "pages/phrasebook.py", "pages/phrases.py", "pages/dialogue.py", "pages/pack.py", "pages/counsel.py", "pages/voices.py",
-  "pages/reasoning.py", "pages/solver.py",
+  "pages/reasoning.py", "pages/solver.py", "pages/debate.py", "pages/exchange.py",
   "ai/personalities.py", "ai/decision_profiles.py",
   "ai/reaction_context.py", "ai/social.py", "ai/social_text.py",
   "ai/board_weights.py", "ai/board_history.py", "ai/ballot_links.py",

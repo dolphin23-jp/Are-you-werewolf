@@ -26,6 +26,7 @@ from app.engine.roles import RoleName as Role
 from app.engine.speech_events import RESULT_EVENT_TYPES, ROLE_EVENT_TYPES, SpeechEventType
 from app.engine.state import ChatMessage
 from app.pages.bots import Bots
+from app.pages.debate import Position, Review
 from app.pages.phrases import PhraseBook, render_line
 from app.pages.reasoning import action_scores, reasoning_note
 
@@ -80,6 +81,18 @@ class HistoryBots(Bots):
             re.escape(self._name(target)) + r"(?:さん)?(?:に投票(?:する|します)|に入れる|を吊る)",
             spoken.content,
         ):
+            self.debate.register(
+                Position(
+                    spoken.message_id,
+                    spoken.day,
+                    player_id,
+                    target,
+                    "declare",
+                    1,
+                    "投票表明",
+                    spoken.reply_to,
+                )
+            )
             self.declared_votes[player_id] = target
             self._events_at_declaration[player_id] = len(self.state.speech_events)
 
@@ -436,6 +449,7 @@ class HistoryBots(Bots):
         # A late seer can run out of fresh targets. The engine still permits
         # another reading, so avoid choosing the first seat by an all-infinity tie.
         note = ""
+        impact: Review | None = None
         if max(scores.values()) == float("-inf"):
             target = rng.choice(choices)
             factors = ["全員占い済み・再確認" if action == "divine" else "残った候補から選択"]
@@ -443,20 +457,28 @@ class HistoryBots(Bots):
                 target = agreed
                 factors = ["仲間との票合わせを維持"]
         else:
-            target = max(choices, key=lambda p: scores[p] + rng.uniform(-1.1, 1.1))
+            ranking = {p: scores[p] + rng.uniform(-1.1, 1.1) for p in choices}
+            target = max(choices, key=ranking.__getitem__)
             if action == "vote":
                 agreed = self.team.vote(pid, choices)
                 if agreed:
                     target = agreed
                     note = "仲間との票合わせを維持"
                     evidence[target].support.append(note)
-                elif plan_note and self.declared_votes.get(pid) not in scores:
-                    note = plan_note
-                    evidence[target].support.append(note)
                 else:
-                    target, note = self._honor_vote(pid, target, scores)
-                    if plan_note:
-                        note = plan_note + note
+                    # An explicit ballot promise still needs a public correction
+                    # to be broken. Compare only candidates left by the plan.
+                    if self.declared_votes.get(pid) not in scores or state.phase == Phase.RUNOFF:
+                        impact = self.debate.compare(seat, target, scores, ranking)
+                        self.debate.record(pid, impact, self.plans.get(pid))
+                        target = impact.choice
+                    if plan_note and self.declared_votes.get(pid) not in scores:
+                        note = plan_note
+                        evidence[target].support.append(note)
+                    else:
+                        target, note = self._honor_vote(pid, target, scores)
+                        if plan_note:
+                            note = plan_note + note
             factors = evidence[target].reasons
             if note:
                 factors.append(note)
@@ -488,6 +510,8 @@ class HistoryBots(Bots):
             if profile:
                 review = f"{profile.persona.name}・{review}"
             if action == "vote":
+                if impact and impact.effects:
+                    review += impact.summary(state)
                 first = seat.state.current_execution_target
                 if first and first in choices and first != target:
                     review += (
@@ -505,6 +529,13 @@ class HistoryBots(Bots):
             }
             if action == "vote":
                 facts = evidence[target]
+                if impact and impact.baseline != target:
+                    note = (note + "。" if note else "") + "議論で拮抗した候補を再評価"
+                    for effect in impact.effects:
+                        post = effect.position
+                        if post.target == target:
+                            label = f"{self._name(post.actor)}の{post.basis}（{post.message_id}）"
+                            (facts.support if effect.weight > 0 else facts.opposition).append(label)
                 if target in inputs.ally_ids and inputs.actor_role == Role.WEREWOLF:
                     facts.opposition.append("仲間を失う危険")
                 if not note:
